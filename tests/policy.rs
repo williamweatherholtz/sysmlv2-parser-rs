@@ -9,7 +9,7 @@
     clippy::missing_panics_doc
 )]
 
-use sysml::gate::{self, Policy, Source};
+use scanml::gate::{self, Policy, Source};
 
 fn src(path: &str, text: &str) -> Source {
     Source {

@@ -43,4 +43,4 @@ jobs:
           echo "$PWD/verus-x86-linux" >> "$GITHUB_PATH"
         env:
           GH_TOKEN: ${{ github.token }}
-      - run: cargo verus verify -p sysml-verified
+      - run: cargo verus verify -p scanml-verified

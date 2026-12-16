@@ -7,7 +7,7 @@
 //! consistent with the characters consumed.
 
 use crate::ast::Span;
-use sysml_verified::TextPos;
+use scanml_verified::TextPos;
 
 /// One token.
 #[derive(Debug, Clone, PartialEq, Eq)]

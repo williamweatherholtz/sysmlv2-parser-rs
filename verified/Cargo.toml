@@ -1,8 +1,8 @@
 [package]
-name = "sysml-verified"
+name = "scanml-verified"
 version = "0.1.0"
 edition = "2021"
-description = "The verified scanning kernel of the sysml parser: token cursor and balanced-bracket matching, proved with Verus"
+description = "The verified scanning kernel of scanml: token cursor and balanced-bracket matching, proved with Verus"
 license = "MIT"
 
 [dependencies]

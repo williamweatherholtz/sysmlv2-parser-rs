@@ -109,7 +109,7 @@ const ATOMS: &[&str] = &[
 ];
 
 fn no_panic(src: &str) {
-    let r = catch_unwind(|| sysml::parse_file("fuzz.sysml", src).map(|_| ()).err());
+    let r = catch_unwind(|| scanml::parse_file("fuzz.sysml", src).map(|_| ()).err());
     assert!(r.is_ok(), "panicked on input {src:?}");
 }
 
@@ -175,5 +175,5 @@ fn deep_nesting_does_not_overflow_at_corpus_depth() {
         "}".repeat(depth)
     );
     no_panic(&src);
-    assert!(sysml::parse_file("deep.sysml", &src).is_ok());
+    assert!(scanml::parse_file("deep.sysml", &src).is_ok());
 }

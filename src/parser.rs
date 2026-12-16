@@ -7,7 +7,7 @@
 
 use crate::ast::{Element, Kind, Model, QName, RefRole, Reference, Span};
 use crate::lexer::{lex, Tok, Token};
-use sysml_verified::{matching_close, Class, Cursor};
+use scanml_verified::{matching_close, Class, Cursor};
 
 /// A fault in the token stream.
 #[derive(Debug, Clone, PartialEq, Eq)]

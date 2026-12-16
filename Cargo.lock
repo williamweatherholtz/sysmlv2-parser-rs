@@ -55,6 +55,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "scanml"
+version = "0.1.0"
+dependencies = [
+ "scanml-verified",
+ "serde",
+ "toml",
+]
+
+[[package]]
+name = "scanml-verified"
+version = "0.1.0"
+dependencies = [
+ "verus_builtin",
+ "verus_builtin_macros",
+ "vstd",
+]
+
+[[package]]
 name = "serde"
 version = "1.0.230"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -124,24 +142,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
-]
-
-[[package]]
-name = "sysml"
-version = "0.1.0"
-dependencies = [
- "serde",
- "sysml-verified",
- "toml",
-]
-
-[[package]]
-name = "sysml-verified"
-version = "0.1.0"
-dependencies = [
- "verus_builtin",
- "verus_builtin_macros",
- "vstd",
 ]
 
 [[package]]

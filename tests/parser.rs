@@ -9,9 +9,9 @@
     clippy::missing_panics_doc
 )]
 
-use sysml::ast::Kind;
-use sysml::gate::{self, Source};
-use sysml::parse_file;
+use scanml::ast::Kind;
+use scanml::gate::{self, Source};
+use scanml::parse_file;
 
 fn fixture(name: &str) -> String {
     std::fs::read_to_string(format!(

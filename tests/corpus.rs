@@ -65,7 +65,7 @@ fn parse_all(ext: &str, expected: usize) {
             .unwrap_or(f)
             .to_string_lossy()
             .replace('\\', "/");
-        if let Err(e) = sysml::parse_file(&rel, &text) {
+        if let Err(e) = scanml::parse_file(&rel, &text) {
             failures.push(format!("{rel}:{e}"));
         }
     }

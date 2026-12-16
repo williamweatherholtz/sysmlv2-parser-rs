@@ -10,4 +10,4 @@ First release.
 - Verified kernel: Verus proves the bracket matcher, the token cursor and the text position.
 - Strict lints: no indexing, no unchecked arithmetic, no `unwrap`, no `panic`.
 - Feature paths such as `car.engine.port` resolve through types and inheritance. Every end of a connection, interface, allocation, binding, flow or succession must resolve.
-- `sysml parse`, `sysml check [--staged]`, `sysml version`.
+- `scanml parse`, `scanml check [--staged]`, `scanml version`.

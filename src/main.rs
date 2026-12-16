@@ -1,23 +1,23 @@
-//! The `sysml` command: `parse` prints the tree of a file, `check` runs the
+//! The `scanml` command: `parse` prints the tree of a file, `check` runs the
 //! gate of a repository under its policy.
 
+use scanml::ast::{Element, Kind};
+use scanml::gate;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use sysml::ast::{Element, Kind};
-use sysml::gate;
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("version" | "--version" | "-V") => {
-            println!("sysml {}", env!("CARGO_PKG_VERSION"));
+            println!("scanml {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
         }
         Some("parse") => parse(args.get(1..).unwrap_or(&[])),
         Some("check") => check(args.get(1..).unwrap_or(&[])),
         _ => {
             eprintln!(
-                "usage:\n  sysml parse <file.sysml>...\n  sysml check [--staged] [--root <dir>] [--policy <file>]\n  sysml version"
+                "usage:\n  scanml parse <file.sysml>...\n  scanml check [--staged] [--root <dir>] [--policy <file>]\n  scanml version"
             );
             ExitCode::from(2)
         }
@@ -35,7 +35,7 @@ fn parse(files: &[String]) -> ExitCode {
                 continue;
             }
         };
-        match sysml::parse_file(f, &text) {
+        match scanml::parse_file(f, &text) {
             Ok(m) => {
                 for r in &m.roots {
                     print_tree(r, 0);
@@ -117,7 +117,7 @@ fn check(args: &[String]) -> ExitCode {
         }
     }
     let root = root.unwrap_or_else(repo_root);
-    let policy_path = policy_path.unwrap_or_else(|| root.join("sysml.policy.toml"));
+    let policy_path = policy_path.unwrap_or_else(|| root.join("scanml.toml"));
     let policy = match gate::Policy::load(&policy_path) {
         Ok(p) => p,
         Err(e) => {

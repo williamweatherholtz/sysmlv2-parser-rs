@@ -2,22 +2,22 @@
 members = [".", "verified"]
 
 [package]
-name = "sysml"
+name = "scanml"
 version = "0.1.0"
 edition = "2021"
-description = "A SysML v2 textual-notation parser, name resolver and model gate"
+description = "scanml: a SysML v2 textual-notation parser, name resolver and model gate"
 license = "MIT"
 
 [[bin]]
-name = "sysml"
+name = "scanml"
 path = "src/main.rs"
 
 [lib]
-name = "sysml"
+name = "scanml"
 path = "src/lib.rs"
 
 [dependencies]
-sysml-verified = { path = "verified" }
+scanml-verified = { path = "verified" }
 serde = { version = "1", features = ["derive"] }
 toml = "0.8"
 
