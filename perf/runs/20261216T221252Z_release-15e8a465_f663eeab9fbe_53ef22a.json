@@ -1,0 +1,230 @@
+{
+  "schema": 1,
+  "started_utc": "2026-12-16T22:12:52Z",
+  "finished_utc": "2026-12-16T22:13:06Z",
+  "note": "expression parser, embedded stdlib",
+  "method": {
+    "stdout": "discarded (DEVNULL); timing covers read, parse, tree print",
+    "wall": "time.perf_counter around process spawn and exit",
+    "peak_memory": "GetProcessMemoryInfo PeakWorkingSetSize (Windows) / wait4 ru_maxrss (Unix)",
+    "repeat": 3,
+    "startup_runs": 10,
+    "cmdline_budget": 24000,
+    "skip_dirs": [
+      ".git",
+      "node_modules",
+      "target"
+    ]
+  },
+  "parser": {
+    "repo_commit": "53ef22a7051b16ac4956219f1675f0ef52d98231",
+    "repo_branch": "main",
+    "repo_commit_time": "2026-12-16T15:12:48-07:00",
+    "repo_dirty": [],
+    "source_commits_after_binary": [
+      "53ef22a 2026-12-16T15:12:48-07:00 Expression parser, embedded standard library, expression policy, resolve command"
+    ],
+    "source_dirty": [],
+    "version_output": "scanml 0.2.0",
+    "binary_path": "target/release/scanml.exe",
+    "binary_sha256": "30a92ac7c6343813ce24b7d0310923f23a413e07c17c1d0954827fe3bb3ac7cd",
+    "binary_bytes": 2489856,
+    "binary_mtime_utc": "2026-12-16T22:12:10Z",
+    "cargo_profiles": "(none: cargo defaults)",
+    "cargo_config": null,
+    "env": {},
+    "rustc": "rustc 1.99.0 (b940084d7 2026-09-28)\nbinary: rustc\ncommit-hash: b940084d7eb6a299eb4bfeb8e34901bc051e7ac4\ncommit-date: 2026-09-28\nhost: x86_64-pc-windows-msvc\nrelease: 1.99.0\nLLVM version: 23.1.1",
+    "cargo": "cargo 1.99.0 (5f94df478 2026-08-27)",
+    "cargo_build": "fresh"
+  },
+  "machine": {
+    "label": "surface-laptop-studio-2",
+    "machine_id": "f663eeab9fbe",
+    "platform": "Windows-11-10.0.26200-SP0",
+    "arch": "AMD64",
+    "python": "3.14.3",
+    "logical_cpus": 20,
+    "cpu_model": "13th Gen Intel(R) Core(TM) i7-13800H",
+    "cpu_cores": 14,
+    "cpu_logical": 20,
+    "cpu_max_mhz": 2900,
+    "cpu_current_mhz": 2900,
+    "cpu_load_pct": 35,
+    "ram_bytes": 68535443456,
+    "ram_free_bytes": 30611746816,
+    "vendor": "Microsoft Corporation",
+    "model": "Surface Laptop Studio 2",
+    "os_caption": "Microsoft Windows 11 Enterprise",
+    "os_version": "10.0.26200",
+    "os_build": "26200",
+    "power_plan": "Power Scheme GUID: 381b4222-f694-41f0-9685-ff5bb260df2e  (Balanced)",
+    "on_battery": false,
+    "battery_pct": 88,
+    "defender_realtime": true,
+    "disks": [
+      {
+        "media": "SSD",
+        "size_bytes": 1024209543168,
+        "name": "KXG80ZNV1T02-KIOXIA",
+        "bus": "NVMe"
+      }
+    ],
+    "corpus_volume": "C:"
+  },
+  "corpus": {
+    "root": "target/corpus",
+    "manifest_sha256": "d342e3bfd91db46c56de9756f9684b16747c94e1d36673881d0ba8cae01fdbcf",
+    "files": 404,
+    "bytes": 1844226,
+    "lines": 46123,
+    "git_commit": null,
+    "pinned_commit": "15e8a465123a86a928d0021febdcaddcd8294679",
+    "git_dirty_entries": null,
+    "name": "release-15e8a465"
+  },
+  "startup": {
+    "runs": 10,
+    "min_ms": 15.51,
+    "median_ms": 19.985
+  },
+  "per_file": [
+    {
+      "path": "sysml/src/examples/Vehicle Example/SysML v2 Spec Annex A SimpleVehicleModel.sysml",
+      "bytes": 73568,
+      "lines": 1581,
+      "sha256": "77d7ee54951e01c885d69d19d7359242baf22c69dcfe2d4088b0b59d56ea578d",
+      "repeat": 3,
+      "wall_ms": [
+        33.62,
+        58.18,
+        60.84
+      ],
+      "wall_min_ms": 33.62,
+      "wall_median_ms": 58.18,
+      "mib_per_s": 2.09,
+      "cpu_user_ms_min": 0.0,
+      "cpu_kernel_ms_min": 0.0,
+      "peak_rss_bytes_max": 6107136,
+      "peak_rss_per_input_byte": 83.01,
+      "exit": 0,
+      "faults": []
+    },
+    {
+      "path": "sysml.library/Domain Libraries/Quantities and Units/ISQMechanics.sysml",
+      "bytes": 73849,
+      "lines": 1564,
+      "sha256": "eb60fe410815a67f24cddcef0e5562479fa1faea8347e7a7199478a6fc559c5b",
+      "repeat": 3,
+      "wall_ms": [
+        48.14,
+        32.21,
+        38.34
+      ],
+      "wall_min_ms": 32.21,
+      "wall_median_ms": 38.34,
+      "mib_per_s": 2.19,
+      "cpu_user_ms_min": 0.0,
+      "cpu_kernel_ms_min": 0.0,
+      "peak_rss_bytes_max": 5599232,
+      "peak_rss_per_input_byte": 75.82,
+      "exit": 0,
+      "faults": []
+    },
+    {
+      "path": "sysml.library/Domain Libraries/Quantities and Units/ISQLight.sysml",
+      "bytes": 100171,
+      "lines": 1537,
+      "sha256": "a768a75b90bcae08d35662465331e96a7c785f4bf1df107663a2a6865604d643",
+      "repeat": 3,
+      "wall_ms": [
+        29.45,
+        35.14,
+        48.32
+      ],
+      "wall_min_ms": 29.45,
+      "wall_median_ms": 35.14,
+      "mib_per_s": 3.24,
+      "cpu_user_ms_min": 15.62,
+      "cpu_kernel_ms_min": 0.0,
+      "peak_rss_bytes_max": 5681152,
+      "peak_rss_per_input_byte": 56.71,
+      "exit": 0,
+      "faults": []
+    },
+    {
+      "path": "sysml.library/Domain Libraries/Quantities and Units/ISQElectromagnetism.sysml",
+      "bytes": 115565,
+      "lines": 2333,
+      "sha256": "3517d4c9a31dc4e0fb4a6900d7a2c03d4dec3fba410fa04085bfb995adb2fae7",
+      "repeat": 3,
+      "wall_ms": [
+        65.24,
+        51.3,
+        64.99
+      ],
+      "wall_min_ms": 51.3,
+      "wall_median_ms": 64.99,
+      "mib_per_s": 2.15,
+      "cpu_user_ms_min": 15.62,
+      "cpu_kernel_ms_min": 0.0,
+      "peak_rss_bytes_max": 6356992,
+      "peak_rss_per_input_byte": 55.01,
+      "exit": 0,
+      "faults": []
+    },
+    {
+      "path": "sysml.library/Domain Libraries/Quantities and Units/ISQCharacteristicNumbers.sysml",
+      "bytes": 120115,
+      "lines": 1991,
+      "sha256": "c35c40236af5dacc75f5a0882da4244d4bb8551ebe0c8df4218c9e302e75d64d",
+      "repeat": 3,
+      "wall_ms": [
+        75.75,
+        39.24,
+        36.27
+      ],
+      "wall_min_ms": 36.27,
+      "wall_median_ms": 39.24,
+      "mib_per_s": 3.16,
+      "cpu_user_ms_min": 0.0,
+      "cpu_kernel_ms_min": 0.0,
+      "peak_rss_bytes_max": 5230592,
+      "peak_rss_per_input_byte": 43.55,
+      "exit": 0,
+      "faults": []
+    },
+    {
+      "path": "sysml.library/Domain Libraries/Quantities and Units/ISQAtomicNuclear.sysml",
+      "bytes": 151607,
+      "lines": 2726,
+      "sha256": "ffd8c8667874fd31e36102eeb239923ab08463316a7b228376da282b9ca3c5be",
+      "repeat": 3,
+      "wall_ms": [
+        59.88,
+        53.81,
+        54.77
+      ],
+      "wall_min_ms": 53.81,
+      "wall_median_ms": 54.77,
+      "mib_per_s": 2.69,
+      "cpu_user_ms_min": 15.62,
+      "cpu_kernel_ms_min": 0.0,
+      "peak_rss_bytes_max": 6115328,
+      "peak_rss_per_input_byte": 40.34,
+      "exit": 0,
+      "faults": []
+    }
+  ],
+  "full_pass": {
+    "processes": 2,
+    "wall_ms": 386.5,
+    "cpu_user_ms": 156.3,
+    "cpu_kernel_ms": 140.6,
+    "peak_rss_bytes_max": 7036928,
+    "mib_per_s": 4.55,
+    "files_ok": 404,
+    "files_faulted": 0,
+    "faults": []
+  },
+  "warnings": []
+}
