@@ -70,6 +70,19 @@ The policy says what a repository allows of the SysML v2 standard. `scanml check
 
 ### `[content]`
 
+Discipline keys, each with the test in `tests/policy.rs` that proves it:
+
+| Key | Default | Meaning | Proof |
+|---|---|---|---|
+| `typed` | `false` | Every usage names a type. An inline `constraint`, a `metadata` usage, an inferred usage, an `end`, a redefinition and a subset are exempt, since each gets its type elsewhere. | `an_untyped_usage_is_refused` |
+| `typed_by_library` | `false` | Every type a usage names lives under a `library package`: the repository's library directories or the standard library. | `a_disciplined_model_passes` |
+| `types` | `[]` | The definitions content may type with, or specializations of them. Empty allows all. | `a_type_outside_the_list_is_refused`, `a_specialization_of_a_listed_type_passes` |
+| `references` | `true` | `false` refuses `ref` usages, so every usage is owned by one tree. | `a_ref_usage_is_refused` |
+| `imports_from_library` | `false` | Every import in content names a library package or one of its members. Content never imports content. | `an_import_of_content_is_refused` |
+| `requirement_constraint` | `false` | Every requirement usage holds a `require`, `assume` or `constraint` member. | `a_requirement_without_a_constraint_is_refused` |
+
+
+
 | Key | Default | Meaning |
 |---|---|---|
 | `usages` | `[]` | Usage kind words content may hold, such as `"part"` or `"requirement"`. `""` stands for an inferred usage such as an enum value. |
@@ -104,6 +117,28 @@ What content may put in a value, a constraint, a guard or a bound.
 | `operators` | `[]` | Operators content may use, spelled as written: `+`, `-`, `*`, `/`, `**`, `%`, `..`, `==`, `!=`, `===`, `<`, `<=`, `>`, `>=`, `and`, `or`, `xor`, `not`, `implies`, `??`, `istype`, `hastype`, `@`, `as`, `meta`. Also the forms: `if` for a conditional, `->` for a collection operation, `.{` and `.?{` for collect and select, `#` for indexing, `[` for a bracket or unit, `new`, `all`, and `{` for a body expression. Empty allows every operator. |
 | `functions` | `[]` | Functions content may invoke, by written or qualified name, in `f(x)` and `x->f`. Empty allows every function. |
 | `max_depth` | `0` | The deepest expression tree allowed. A leaf is depth 1, `a + b` is 2. `0` allows any depth. |
+| `literals_need_units` | `false` | Every numeric literal carries a unit, as `5[kg]`, or sits inside an index `#(1)`. Proof: `a_bare_literal_is_refused`, `a_literal_in_an_index_or_unit_passes`. |
+
+### `[naming]`
+
+| Key | Default | Meaning |
+|---|---|---|
+| `definitions` | `any` | Form of a definition name: `UpperCamel`, `lowerCamel` or `any`. |
+| `usages` | `any` | Form of a usage name. |
+| `packages` | `any` | Form of a package name. |
+
+A form is first letter case plus ASCII letters and digits. A quoted name with a space fails every form but `any`. Proof: `a_definition_name_must_be_upper_camel`.
+
+### `[[coverage]]`
+
+Every content usage typed by `every`, or a specialization of it, must be the first target of a `by` statement somewhere in content.
+
+| Key | Meaning |
+|---|---|
+| `every` | Qualified name of the definition. Must exist in the model. |
+| `by` | The statement keyword: `satisfy`, `verify`, `allocate`. |
+
+Proof: `an_unsatisfied_requirement_is_refused`, `an_unallocated_function_is_refused`, `a_coverage_definition_outside_the_model_is_refused`.
 
 ### Worked example
 
@@ -173,6 +208,16 @@ package Decisions {
     attribute m : ScalarValues::Real = 2.0 ** width;   // "**" is not in expressions.operators, width names nothing
 }
 ```
+
+## What the gate cannot enforce
+
+Some modeling practice needs judgment, and no syntax check stands in for it:
+
+- That a redefinition narrows the right feature, or that a variation point is the right one.
+- That a string value should have been an enumeration, when the attribute's type is not visible.
+- That a view is a view and not a copy. The gate sees packages, not intent.
+- That a name is the right word. The gate checks the case of a name, not its meaning.
+- That a changed verdict carries a `Supersedes` edge. Append-only stops the edit, nothing checks the edge.
 
 ## Correctness
 

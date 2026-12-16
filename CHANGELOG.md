@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Discipline rules in the policy, each with a proving test: `[content]` `typed`, `typed_by_library`, `types`, `references`, `imports_from_library`, `requirement_constraint`; `[expressions] literals_need_units`; `[naming]`; `[[coverage]]`.
+- README section on what the gate cannot enforce.
+
 - Expression tests by construct in `tests/expr.rs`: literals, unary, every precedence level and associativity, classification, references and chains, postfix, invocations, collection operations, bodies, conditionals, sequences, constructors, depth, errors with positions, and every position a value may hold.
 - `all T` takes postfix operators. A parenthesized reference is not invoked. A real literal keeps its exponent spelling.
 

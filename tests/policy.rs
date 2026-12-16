@@ -304,3 +304,229 @@ fn a_standard_library_name_that_does_not_exist_is_refused() {
     assert_eq!(faults.len(), 1, "{faults:?}");
     assert!(faults[0].contains("ScalarValues::Nope"), "{faults:?}");
 }
+
+// ---- discipline rules
+
+const DISCIPLINE_LIBRARY: &str = r"library package Kinds {
+    part def Vehicle { attribute mass : ScalarValues::Real; }
+    part def Engine;
+    requirement def Need;
+    action def Function;
+}";
+
+const DISCIPLINE_POLICY: &str = r#"
+[dirs]
+library = ["library"]
+content = ["model"]
+
+[library]
+connections_approved = false
+
+[content]
+typed = true
+typed_by_library = true
+types = ["Kinds::Vehicle", "Kinds::Engine", "Kinds::Need", "Kinds::Function", "ScalarValues::Real"]
+references = false
+imports_from_library = true
+requirement_constraint = true
+
+[expressions]
+literals_need_units = true
+
+[naming]
+definitions = "UpperCamel"
+usages = "lowerCamel"
+packages = "UpperCamel"
+
+[[coverage]]
+every = "Kinds::Need"
+by = "satisfy"
+
+[[coverage]]
+every = "Kinds::Function"
+by = "allocate"
+"#;
+
+fn run_discipline(model: &str) -> Vec<String> {
+    let policy = Policy::parse(DISCIPLINE_POLICY).unwrap();
+    gate::run(
+        &[
+            src("library/kinds.sysml", DISCIPLINE_LIBRARY),
+            src("model/m.sysml", model),
+        ],
+        &policy,
+        &[],
+    )
+}
+
+fn one_fault(model: &str, text: &str) {
+    let faults = run_discipline(model);
+    assert_eq!(faults.len(), 1, "{faults:?}");
+    assert!(faults[0].contains(text), "{faults:?}");
+}
+
+const GOOD: &str = r"package Fleet {
+    import Kinds::*;
+    import SI::*;
+    part truck : Vehicle {
+        part engine : Engine;
+        attribute :>> mass = 1200.0[kg];
+    }
+    requirement weight : Need {
+        subject v : Vehicle;
+        require constraint { v.mass < 2000.0[kg] }
+    }
+    satisfy weight by truck;
+    action move : Function;
+    allocate move to truck;
+}";
+
+#[test]
+fn a_disciplined_model_passes() {
+    assert_eq!(run_discipline(GOOD), [] as [String; 0]);
+}
+
+#[test]
+fn an_untyped_usage_is_refused() {
+    one_fault(
+        "package Fleet { import Kinds::*; part truck; }",
+        "part truck carries no type",
+    );
+}
+
+#[test]
+fn a_type_outside_the_list_is_refused() {
+    one_fault(
+        "package Fleet { import Kinds::*; part p : Parts::Part; }",
+        "type Parts::Part is not in the policy's list of types",
+    );
+}
+
+#[test]
+fn a_specialization_of_a_listed_type_passes() {
+    let lib = "library package Kinds { part def Vehicle; part def Truck :> Vehicle; }";
+    let policy = Policy::parse(
+        "[dirs]\nlibrary = [\"library\"]\ncontent = [\"model\"]\n[content]\ntypes = [\"Kinds::Vehicle\"]\n",
+    )
+    .unwrap();
+    let faults = gate::run(
+        &[
+            src("library/k.sysml", lib),
+            src("model/m.sysml", "package M { part t : Kinds::Truck; }"),
+        ],
+        &policy,
+        &[],
+    );
+    assert_eq!(faults, [] as [String; 0]);
+}
+
+#[test]
+fn a_ref_usage_is_refused() {
+    one_fault(
+        "package Fleet { import Kinds::*; part truck : Vehicle; ref part other : Vehicle; }",
+        "a ref usage is not allowed",
+    );
+}
+
+#[test]
+fn an_import_of_content_is_refused() {
+    let faults = run_discipline(
+        "package Fleet { import Kinds::*; part truck : Vehicle; } package Other { import Fleet::*; }",
+    );
+    assert_eq!(faults.len(), 1, "{faults:?}");
+    assert!(
+        faults[0].contains("an import in content names a library package"),
+        "{faults:?}"
+    );
+}
+
+#[test]
+fn a_requirement_without_a_constraint_is_refused() {
+    one_fault(
+        "package Fleet { import Kinds::*; requirement weight : Need; satisfy weight by Fleet; }",
+        "requirement weight holds no constraint",
+    );
+}
+
+#[test]
+fn a_bare_literal_is_refused() {
+    one_fault(
+        "package Fleet { import Kinds::*; import SI::*; part truck : Vehicle { attribute mass : ScalarValues::Real = 1200.0; } }",
+        "literal 1200.0 carries no unit",
+    );
+}
+
+#[test]
+fn a_literal_in_an_index_or_unit_passes() {
+    let faults = run_discipline(
+        "package Fleet { import Kinds::*; import SI::*; part truck : Vehicle { attribute a : ScalarValues::Real = 2.0[kg]; attribute b : ScalarValues::Real = (1.0[kg], 2.0[kg])#(1); } }",
+    );
+    assert_eq!(faults, [] as [String; 0]);
+}
+
+#[test]
+fn a_definition_name_must_be_upper_camel() {
+    let policy = Policy::parse(
+        "[dirs]\nlibrary = [\"library\"]\ncontent = [\"model\"]\n[naming]\ndefinitions = \"UpperCamel\"\nusages = \"lowerCamel\"\n",
+    )
+    .unwrap();
+    let faults = gate::run(
+        &[
+            src(
+                "library/k.sysml",
+                "library package Kinds { part def vehicle; }",
+            ),
+            src(
+                "model/m.sysml",
+                "package M { part Truck : Kinds::vehicle; }",
+            ),
+        ],
+        &policy,
+        &[],
+    );
+    assert_eq!(faults.len(), 2, "{faults:?}");
+    assert!(
+        faults[0].contains("name vehicle is not UpperCamel"),
+        "{faults:?}"
+    );
+    assert!(
+        faults[1].contains("name Truck is not lowerCamel"),
+        "{faults:?}"
+    );
+}
+
+#[test]
+fn an_unsatisfied_requirement_is_refused() {
+    one_fault(
+        "package Fleet { import Kinds::*; import SI::*; part truck : Vehicle; requirement weight : Need { require constraint { true } } }",
+        "weight is not covered by a satisfy statement",
+    );
+}
+
+#[test]
+fn an_unallocated_function_is_refused() {
+    one_fault(
+        "package Fleet { import Kinds::*; part truck : Vehicle; action move : Function; }",
+        "move is not covered by a allocate statement",
+    );
+}
+
+#[test]
+fn a_coverage_definition_outside_the_model_is_refused() {
+    let policy = Policy::parse(
+        "[dirs]\nlibrary = [\"library\"]\ncontent = [\"model\"]\n[[coverage]]\nevery = \"Kinds::Nope\"\nby = \"satisfy\"\n",
+    )
+    .unwrap();
+    let faults = gate::run(
+        &[
+            src("library/k.sysml", DISCIPLINE_LIBRARY),
+            src("model/m.sysml", "package M { }"),
+        ],
+        &policy,
+        &[],
+    );
+    assert_eq!(
+        faults,
+        ["the policy names Kinds::Nope, which is not in the model"]
+    );
+}

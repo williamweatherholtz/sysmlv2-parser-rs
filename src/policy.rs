@@ -20,12 +20,19 @@ pub struct Policy {
     /// Rules over content directories.
     #[serde(default)]
     pub content: ContentRules,
+
     /// Rules over connections in content.
     #[serde(default)]
     pub connections: ConnectionRules,
     /// Rules over expressions in content: values, constraints, guards.
     #[serde(default)]
     pub expressions: ExpressionRules,
+    /// Rules over names.
+    #[serde(default)]
+    pub naming: NamingRules,
+    /// Coverage: every usage of a definition is the subject of a statement.
+    #[serde(default, rename = "coverage")]
+    pub coverage: Vec<Coverage>,
     /// The approved edges: `[[connection]]` tables.
     #[serde(default, rename = "connection")]
     pub approved: Vec<ApprovedConnection>,
@@ -49,6 +56,9 @@ pub struct ExpressionRules {
     /// The deepest expression tree allowed. 0 allows any depth.
     #[serde(default)]
     pub max_depth: usize,
+    /// Every numeric literal in content carries a unit, as `5[kg]`, or is an index.
+    #[serde(default)]
+    pub literals_need_units: bool,
 }
 
 impl Default for ExpressionRules {
@@ -58,6 +68,7 @@ impl Default for ExpressionRules {
             operators: vec![],
             functions: vec![],
             max_depth: 0,
+            literals_need_units: false,
         }
     }
 }
@@ -103,7 +114,7 @@ impl Default for LibraryRules {
 }
 
 /// Rules over content directories.
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ContentRules {
     /// Usage kind words content may hold. `""` stands for an inferred usage.
@@ -118,6 +129,43 @@ pub struct ContentRules {
     /// Qualified names of metadata definitions allowed when `metadata` is false.
     #[serde(default)]
     pub metadata_exceptions: Vec<String>,
+    /// Every usage in content carries a type. An untyped `part p;` is refused.
+    #[serde(default)]
+    pub typed: bool,
+    /// Every type a content usage names lives in a library package: one of
+    /// the repository's library directories or the standard library.
+    #[serde(default)]
+    pub typed_by_library: bool,
+    /// Qualified names of the definitions content may type with, or
+    /// specializations of them. Empty allows every definition.
+    #[serde(default)]
+    pub types: Vec<String>,
+    /// `ref` usages allowed in content. False keeps every usage owned.
+    #[serde(default = "yes")]
+    pub references: bool,
+    /// Every import in content names a library package or one of its members.
+    #[serde(default)]
+    pub imports_from_library: bool,
+    /// Every requirement usage holds a constraint: `require`, `assume` or `constraint`.
+    #[serde(default)]
+    pub requirement_constraint: bool,
+}
+
+impl Default for ContentRules {
+    fn default() -> Self {
+        ContentRules {
+            usages: vec![],
+            statements: vec![],
+            metadata: false,
+            metadata_exceptions: vec![],
+            typed: false,
+            typed_by_library: false,
+            types: vec![],
+            references: true,
+            imports_from_library: false,
+            requirement_constraint: false,
+        }
+    }
 }
 
 /// Rules over connections in content.
@@ -139,6 +187,32 @@ impl Default for ConnectionRules {
             typed_by_approved: true,
         }
     }
+}
+
+/// Name forms. `any` accepts every name.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NamingRules {
+    /// Form of a definition name: `UpperCamel`, `lowerCamel` or `any`.
+    #[serde(default)]
+    pub definitions: String,
+    /// Form of a usage name.
+    #[serde(default)]
+    pub usages: String,
+    /// Form of a package name.
+    #[serde(default)]
+    pub packages: String,
+}
+
+/// Every content usage typed by `every`, or a specialization of it, is the
+/// first target of a `by` statement somewhere in content.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Coverage {
+    /// Qualified name of the definition.
+    pub every: String,
+    /// The statement keyword: `satisfy`, `verify`, `allocate`.
+    pub by: String,
 }
 
 /// An approved edge: a connection definition and the definitions its ends may have.

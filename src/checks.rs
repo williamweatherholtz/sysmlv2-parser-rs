@@ -3,8 +3,9 @@
 
 use crate::ast::{Element, Kind, Model, QName, RefRole};
 use crate::expr::{ArrowArg, Expr};
-use crate::policy::{ExpressionRules, Policy};
+use crate::policy::{ExpressionRules, NamingRules, Policy};
 use crate::resolve::{visit, Resolver};
+use std::collections::HashSet;
 
 fn under(path: &str, dirs: &[String]) -> bool {
     dirs.iter()
@@ -20,9 +21,21 @@ fn at(m: &Model, el: &Element, msg: String) -> String {
 pub fn run(models: &[Model], policy: &Policy) -> Vec<String> {
     let ix = Resolver::build(models);
     let mut faults = Vec::new();
+    // Coverage: the usages each rule asks about, and the first targets of
+    // each statement kind, both as scope ids.
+    let mut subjects: Vec<Vec<(usize, String)>> = vec![Vec::new(); policy.coverage.len()];
+    let mut covered: Vec<HashSet<usize>> = vec![HashSet::new(); policy.coverage.len()];
+    let cover_defs: Vec<Option<usize>> = policy
+        .coverage
+        .iter()
+        .map(|c| ix.id_of(&split(&c.every)))
+        .collect();
     visit(&ix, models, &mut |m, el, scope, own| {
         let in_library = under(&m.path, &policy.dirs.library);
         let in_content = under(&m.path, &policy.dirs.content);
+        if in_library || in_content {
+            check_name(&policy.naming, m, el, &mut faults);
+        }
         if in_library {
             check_library_element(&ix, policy, m, el, own, &mut faults);
         }
@@ -31,9 +44,173 @@ pub fn run(models: &[Model], policy: &Policy) -> Vec<String> {
             if let Some(v) = &el.value {
                 check_expression(&ix, &policy.expressions, m, el, scope, v, &mut faults);
             }
+            for (i, c) in policy.coverage.iter().enumerate() {
+                if let (Kind::Usage(_), Some(def), Some(id)) =
+                    (&el.kind, cover_defs.get(i).copied().flatten(), own)
+                {
+                    if ix.type_of(id).is_some_and(|t| ix.specializes(t, def)) {
+                        if let Some(v) = subjects.get_mut(i) {
+                            v.push((
+                                id,
+                                at(
+                                    m,
+                                    el,
+                                    format!(
+                                        "{} is not covered by a {} statement",
+                                        el.name.clone().unwrap_or_default(),
+                                        c.by
+                                    ),
+                                ),
+                            ));
+                        }
+                    }
+                }
+                if matches!(&el.kind, Kind::Relationship(k) if *k == c.by) {
+                    if let Some(t) = el.refs.iter().find(|r| r.role == RefRole::Target) {
+                        if let Some(id) = ix.feature(scope, &t.name) {
+                            if let Some(set) = covered.get_mut(i) {
+                                set.insert(id);
+                            }
+                        }
+                    }
+                }
+            }
         }
     });
+    for (i, c) in policy.coverage.iter().enumerate() {
+        if cover_defs.get(i).copied().flatten().is_none() {
+            faults.push(format!(
+                "the policy names {}, which is not in the model",
+                c.every
+            ));
+            continue;
+        }
+        for (id, msg) in subjects.get(i).into_iter().flatten() {
+            if !covered.get(i).is_some_and(|set| set.contains(id)) {
+                faults.push(msg.clone());
+            }
+        }
+    }
     faults
+}
+
+fn split(path: &str) -> Vec<String> {
+    path.split("::").map(str::to_string).collect()
+}
+
+/// Whether a name has the form the policy asks for.
+fn name_has_form(name: &str, form: &str) -> bool {
+    let mut chars = name.chars();
+    let Some(first) = chars.next() else {
+        return true;
+    };
+    let rest_ok = chars.all(|c| c.is_ascii_alphanumeric());
+    match form {
+        "UpperCamel" => first.is_ascii_uppercase() && rest_ok,
+        "lowerCamel" => first.is_ascii_lowercase() && rest_ok,
+        _ => true,
+    }
+}
+
+fn check_name(rules: &NamingRules, m: &Model, el: &Element, faults: &mut Vec<String>) {
+    let Some(name) = &el.name else {
+        return;
+    };
+    let form = match &el.kind {
+        Kind::Definition(_) => &rules.definitions,
+        Kind::Usage(_) => &rules.usages,
+        Kind::Package | Kind::LibraryPackage => &rules.packages,
+        _ => return,
+    };
+    if form.is_empty() || form == "any" {
+        return;
+    }
+    if !name_has_form(name, form) {
+        faults.push(at(m, el, format!("name {name} is not {form}")));
+    }
+}
+
+/// Whether a scope lives under a library package: a `library package` root
+/// of the model, which includes the embedded standard library.
+fn in_library_package(ix: &Resolver, id: usize) -> bool {
+    let path = ix.path_of(id);
+    let root: Vec<String> = path.split("::").take(1).map(str::to_string).collect();
+    ix.id_of(&root)
+        .and_then(|r| ix.kind_of(r))
+        .is_some_and(|k| *k == Kind::LibraryPackage)
+}
+
+/// Numeric literals outside a unit bracket or an index.
+fn bare_literals(e: &Expr, unit_ok: bool, out: &mut Vec<String>) {
+    match e {
+        Expr::Int(n) | Expr::Real(n) => {
+            if !unit_ok {
+                out.push(n.clone());
+            }
+        }
+        Expr::Bracket(a, i) => {
+            bare_literals(a, true, out);
+            bare_literals(i, true, out);
+        }
+        Expr::Index(a, i) => {
+            bare_literals(a, false, out);
+            bare_literals(i, true, out);
+        }
+        Expr::Unary(_, a) | Expr::Chain(a, _) | Expr::Classify(_, Some(a), _) => {
+            bare_literals(a, unit_ok, out);
+        }
+        Expr::Binary(_, a, b) => {
+            bare_literals(a, false, out);
+            bare_literals(b, false, out);
+        }
+        Expr::Conditional(a, b, c) => {
+            bare_literals(a, false, out);
+            bare_literals(b, false, out);
+            bare_literals(c, false, out);
+        }
+        Expr::Arrow(a, _, arg) => {
+            bare_literals(a, false, out);
+            match arg {
+                ArrowArg::Body(b) => b.walk(&mut |x| bare_literals_top(x, out)),
+                ArrowArg::Function(_) => {}
+                ArrowArg::Args(args) => {
+                    for x in args {
+                        bare_literals(arg_expr(x), false, out);
+                    }
+                }
+            }
+        }
+        Expr::Collect(a, b) | Expr::Select(a, b) => {
+            bare_literals(a, false, out);
+            b.walk(&mut |x| bare_literals_top(x, out));
+        }
+        Expr::Invoke(_, args) | Expr::New(_, args) => {
+            for x in args {
+                bare_literals(arg_expr(x), false, out);
+            }
+        }
+        Expr::Body(b) => b.walk(&mut |x| bare_literals_top(x, out)),
+        Expr::Sequence(items) => {
+            for x in items {
+                bare_literals(x, false, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// `Body::walk` visits every nested expression on its own, so only a bare
+/// literal at the top of a visited expression is reported here.
+fn bare_literals_top(e: &Expr, out: &mut Vec<String>) {
+    if let Expr::Int(n) | Expr::Real(n) = e {
+        out.push(n.clone());
+    }
+}
+
+fn arg_expr(a: &crate::expr::Arg) -> &Expr {
+    match a {
+        crate::expr::Arg::Positional(e) | crate::expr::Arg::Named(_, e) => e,
+    }
 }
 
 /// The operators, functions and depth of one expression against the policy.
@@ -47,6 +224,13 @@ fn check_expression(
     v: &Expr,
     faults: &mut Vec<String>,
 ) {
+    if rules.literals_need_units {
+        let mut bare = Vec::new();
+        bare_literals(v, false, &mut bare);
+        for n in bare {
+            faults.push(at(m, el, format!("literal {n} carries no unit")));
+        }
+    }
     if rules.max_depth > 0 {
         let depth = v.depth();
         if depth > rules.max_depth {
@@ -187,8 +371,102 @@ fn check_content_element(
     faults: &mut Vec<String>,
 ) {
     let c = &policy.content;
+    if let Kind::Import = el.kind {
+        if c.imports_from_library {
+            let target = el.refs.iter().find(|r| r.role == RefRole::Import);
+            let ok = target
+                .and_then(|r| ix.resolve(scope, &r.name))
+                .is_some_and(|id| in_library_package(ix, id));
+            if !ok {
+                faults.push(at(
+                    m,
+                    el,
+                    "an import in content names a library package or one of its members".into(),
+                ));
+            }
+        }
+        return;
+    }
     match &el.kind {
         Kind::Usage(k) => {
+            if !c.references && el.prefixes.iter().any(|p| p == "ref") {
+                faults.push(at(
+                    m,
+                    el,
+                    "a ref usage is not allowed in content, usages are owned".into(),
+                ));
+            }
+            let typing = el.refs.iter().find(|r| r.role == RefRole::Typing);
+            // An end names its type on the connection. A redefinition or a
+            // subset inherits the type of the feature it narrows.
+            let is_end = el.prefixes.iter().any(|p| p == "end")
+                || el
+                    .refs
+                    .iter()
+                    .any(|r| matches!(r.role, RefRole::Redefinition | RefRole::Subsetting));
+            match typing {
+                // A constraint is written inline, a metadata usage carries its
+                // kind as its type, an inferred usage names its kind by context.
+                None if c.typed
+                    && !is_end
+                    && !matches!(k.as_str(), "metadata" | "constraint" | "") =>
+                {
+                    faults.push(at(
+                        m,
+                        el,
+                        format!(
+                            "{k} {} carries no type",
+                            el.name.clone().unwrap_or_default()
+                        ),
+                    ));
+                }
+                Some(t) => {
+                    let resolved = ix.resolve(scope, &t.name);
+                    if c.typed_by_library && !resolved.is_some_and(|id| in_library_package(ix, id))
+                    {
+                        faults.push(at(
+                            m,
+                            el,
+                            format!("type {} is not in a library package", t.name.text()),
+                        ));
+                    }
+                    if !c.types.is_empty() {
+                        let ok = resolved.is_some_and(|id| {
+                            c.types.iter().any(|a| {
+                                ix.id_of(&split(a))
+                                    .is_some_and(|want| ix.specializes(id, want))
+                            })
+                        });
+                        if !ok {
+                            faults.push(at(
+                                m,
+                                el,
+                                format!(
+                                    "type {} is not in the policy's list of types",
+                                    t.name.text()
+                                ),
+                            ));
+                        }
+                    }
+                }
+                None => {}
+            }
+            if c.requirement_constraint && k == "requirement" {
+                let has = el.members.iter().any(|x| {
+                    matches!(&x.kind, Kind::Usage(u) if u == "constraint")
+                        || x.prefixes.iter().any(|p| p == "require" || p == "assume")
+                });
+                if !has {
+                    faults.push(at(
+                        m,
+                        el,
+                        format!(
+                            "requirement {} holds no constraint",
+                            el.name.clone().unwrap_or_default()
+                        ),
+                    ));
+                }
+            }
             if !c.usages.is_empty() && !c.usages.contains(k) {
                 let shown = if k.is_empty() {
                     "an inferred usage"
