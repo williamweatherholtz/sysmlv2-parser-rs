@@ -8,7 +8,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
-      - run: cargo clippy --all-targets -- -D warnings
+      # The deny set lives in Cargo.toml [lints]. Pedantic stays a warning.
+      - run: cargo clippy --all-targets
       - run: sh scripts/corpus.sh
       - run: cargo test --release
   verify:
