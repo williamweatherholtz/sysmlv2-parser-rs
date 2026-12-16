@@ -65,8 +65,21 @@ pub fn run(models: &[Model], policy: &Policy) -> Vec<String> {
                         }
                     }
                 }
+                // `satisfy a, b by c`: every target but the last is a subject.
                 if matches!(&el.kind, Kind::Relationship(k) if *k == c.by) {
-                    if let Some(t) = el.refs.iter().find(|r| r.role == RefRole::Target) {
+                    let targets: Vec<_> = el
+                        .refs
+                        .iter()
+                        .filter(|r| r.role == RefRole::Target)
+                        .collect();
+                    let subjects_of = if targets.len() > 1 {
+                        targets
+                            .get(..targets.len().saturating_sub(1))
+                            .unwrap_or(&[])
+                    } else {
+                        &targets[..]
+                    };
+                    for t in subjects_of {
                         if let Some(id) = ix.feature(scope, &t.name) {
                             if let Some(set) = covered.get_mut(i) {
                                 set.insert(id);

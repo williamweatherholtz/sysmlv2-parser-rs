@@ -530,3 +530,36 @@ fn a_coverage_definition_outside_the_model_is_refused() {
         ["the policy names Kinds::Nope, which is not in the model"]
     );
 }
+
+#[test]
+fn a_type_outside_a_library_package_is_refused() {
+    // With no library directory declared, a plain package may hold a definition.
+    let policy =
+        Policy::parse("[dirs]\ncontent = [\"model\"]\n[content]\ntyped_by_library = true\n")
+            .unwrap();
+    let faults = gate::run(
+        &[
+            src("defs/d.sysml", "package Defs { part def Local; }"),
+            src(
+                "model/m.sysml",
+                "package M { part a : Defs::Local; part b : Parts::Part; }",
+            ),
+        ],
+        &policy,
+        &[],
+    );
+    assert_eq!(faults.len(), 1, "{faults:?}");
+    assert!(
+        faults[0].contains("type Defs::Local is not in a library package"),
+        "{faults:?}"
+    );
+}
+
+#[test]
+fn a_satisfy_with_several_subjects_covers_each() {
+    let model = "package Fleet { import Kinds::*; part truck : Vehicle;
+        requirement a : Need { require constraint { true } }
+        requirement b : Need { require constraint { true } }
+        satisfy a, b by truck; }";
+    assert_eq!(run_discipline(model), [] as [String; 0]);
+}

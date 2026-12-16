@@ -75,7 +75,7 @@ Discipline keys, each with the test in `tests/policy.rs` that proves it:
 | Key | Default | Meaning | Proof |
 |---|---|---|---|
 | `typed` | `false` | Every usage names a type. An inline `constraint`, a `metadata` usage, an inferred usage, an `end`, a redefinition and a subset are exempt, since each gets its type elsewhere. | `an_untyped_usage_is_refused` |
-| `typed_by_library` | `false` | Every type a usage names lives under a `library package`: the repository's library directories or the standard library. | `a_disciplined_model_passes` |
+| `typed_by_library` | `false` | Every type a usage names lives under a `library package`: the repository's library directories or the standard library. | `a_type_outside_a_library_package_is_refused` |
 | `types` | `[]` | The definitions content may type with, or specializations of them. Empty allows all. | `a_type_outside_the_list_is_refused`, `a_specialization_of_a_listed_type_passes` |
 | `references` | `true` | `false` refuses `ref` usages, so every usage is owned by one tree. | `a_ref_usage_is_refused` |
 | `imports_from_library` | `false` | Every import in content names a library package or one of its members. Content never imports content. | `an_import_of_content_is_refused` |
@@ -138,7 +138,7 @@ Every content usage typed by `every`, or a specialization of it, must be the fir
 | `every` | Qualified name of the definition. Must exist in the model. |
 | `by` | The statement keyword: `satisfy`, `verify`, `allocate`. |
 
-Proof: `an_unsatisfied_requirement_is_refused`, `an_unallocated_function_is_refused`, `a_coverage_definition_outside_the_model_is_refused`.
+Proof: `an_unsatisfied_requirement_is_refused`, `an_unallocated_function_is_refused`, `a_satisfy_with_several_subjects_covers_each`, `a_coverage_definition_outside_the_model_is_refused`.
 
 ### Worked example
 
