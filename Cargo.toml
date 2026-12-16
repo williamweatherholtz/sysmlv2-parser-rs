@@ -1,0 +1,16 @@
+[package]
+name = "sysml"
+version = "0.1.0"
+edition = "2021"
+description = "A SysML v2 textual-notation parser, name resolver and model gate"
+license = "MIT"
+
+[[bin]]
+name = "sysml"
+path = "src/main.rs"
+
+[lib]
+name = "sysml"
+path = "src/lib.rs"
+
+[dependencies]

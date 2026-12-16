@@ -1,0 +1,187 @@
+//! The checks a pre-commit hook runs. Each check returns faults as lines
+//! `path:line:col: message`. The gate passes when no check returns a fault.
+//!
+//! The policy is given, not assumed: which directories hold library packages,
+//! which hold content without definitions, and which files are append-only.
+
+use crate::ast::{Element, Kind, Model};
+use crate::parser::parse_file;
+use crate::resolve;
+use std::collections::HashMap;
+use std::path::Path;
+use std::process::Command;
+
+pub struct Source {
+    pub path: String,
+    pub text: String,
+}
+
+/// What the gate enforces beyond syntax and name resolution.
+#[derive(Debug, Clone, Default)]
+pub struct Policy {
+    /// Directories whose files hold library packages only.
+    pub library_dirs: Vec<String>,
+    /// Directories whose files hold plain packages and no definition.
+    pub content_dirs: Vec<String>,
+    /// Files whose staged diff may add lines only.
+    pub append_only: Vec<String>,
+}
+
+/// `.sysml` files under `dirs` from the git index (staged content).
+pub fn staged_sources(root: &Path, dirs: &[String]) -> Result<Vec<Source>, String> {
+    let mut args = vec!["ls-files", "--"];
+    args.extend(dirs.iter().map(String::as_str));
+    let out = git(root, &args)?;
+    let mut sources = Vec::new();
+    for line in out.lines() {
+        let path = line.trim();
+        if path.is_empty() || !path.ends_with(".sysml") {
+            continue;
+        }
+        let text = git(root, &["show", &format!(":{path}")])?;
+        sources.push(Source { path: path.to_string(), text });
+    }
+    Ok(sources)
+}
+
+/// `.sysml` files under `dirs` from the working tree.
+pub fn worktree_sources(root: &Path, dirs: &[String]) -> Result<Vec<Source>, String> {
+    let mut sources = Vec::new();
+    for dir in dirs {
+        collect(&root.join(dir), root, &mut sources)?;
+    }
+    sources.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok(sources)
+}
+
+fn collect(dir: &Path, root: &Path, out: &mut Vec<Source>) -> Result<(), String> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(e) => e,
+        Err(_) => return Ok(()),
+    };
+    for e in entries {
+        let e = e.map_err(|e| e.to_string())?;
+        let p = e.path();
+        if p.is_dir() {
+            collect(&p, root, out)?;
+        } else if p.extension().map(|x| x == "sysml").unwrap_or(false) {
+            let text = std::fs::read_to_string(&p).map_err(|e| format!("{}: {e}", p.display()))?;
+            let rel = p.strip_prefix(root).unwrap_or(&p).to_string_lossy().replace('\\', "/");
+            out.push(Source { path: rel, text });
+        }
+    }
+    Ok(())
+}
+
+pub fn git(root: &Path, args: &[&str]) -> Result<String, String> {
+    let out = Command::new("git").args(args).current_dir(root).output().map_err(|e| format!("git: {e}"))?;
+    if !out.status.success() {
+        return Err(format!("git {} failed: {}", args.join(" "), String::from_utf8_lossy(&out.stderr).trim()));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).to_string())
+}
+
+/// Run every check. `staged_diffs` pairs an append-only path with its staged
+/// diff. Returns the fault lines.
+pub fn run(sources: &[Source], policy: &Policy, staged_diffs: &[(String, String)]) -> Vec<String> {
+    let mut faults = Vec::new();
+    let mut models = Vec::new();
+    for s in sources {
+        match parse_file(&s.path, &s.text) {
+            Ok(m) => models.push(m),
+            Err(e) => faults.push(format!("{}:{e}", s.path)),
+        }
+    }
+    if !faults.is_empty() {
+        return faults;
+    }
+
+    faults.extend(check_homes(&models, policy));
+    faults.extend(check_root_names(&models));
+    faults.extend(resolve::check(&models).iter().map(|u| u.to_string()));
+    for (path, diff) in staged_diffs {
+        faults.extend(check_append_only(path, diff));
+    }
+    faults
+}
+
+fn under(path: &str, dirs: &[String]) -> bool {
+    dirs.iter().any(|d| {
+        let d = d.trim_end_matches('/');
+        path.starts_with(&format!("{d}/"))
+    })
+}
+
+/// A library directory holds library packages and no content. A content
+/// directory holds packages and no definitions.
+fn check_homes(models: &[Model], policy: &Policy) -> Vec<String> {
+    let mut faults = Vec::new();
+    for m in models {
+        let in_library = under(&m.path, &policy.library_dirs);
+        let in_model = under(&m.path, &policy.content_dirs);
+        if !in_library && !in_model {
+            continue;
+        }
+        for r in &m.roots {
+            match (&r.kind, in_library, in_model) {
+                (Kind::LibraryPackage, true, _) => {}
+                (Kind::Package, _, true) => {}
+                (Kind::Comment, _, _) => {}
+                (Kind::Package, true, _) => {
+                    faults.push(format!("{}:{}:{}: a library directory holds library packages only", m.path, r.span.line, r.span.col));
+                }
+                (Kind::LibraryPackage, _, true) => {
+                    faults.push(format!("{}:{}:{}: a content directory holds no library package", m.path, r.span.line, r.span.col));
+                }
+                _ => {
+                    faults.push(format!("{}:{}:{}: a top-level element must be a package", m.path, r.span.line, r.span.col));
+                }
+            }
+        }
+        if in_model {
+            for r in &m.roots {
+                r.walk(&mut |e: &Element| {
+                    if e.is_definition() {
+                        faults.push(format!("{}:{}:{}: a definition belongs in a library directory, not a content directory", m.path, e.span.line, e.span.col));
+                    }
+                });
+            }
+        }
+    }
+    faults
+}
+
+fn check_root_names(models: &[Model]) -> Vec<String> {
+    let mut seen: HashMap<String, String> = HashMap::new();
+    let mut faults = Vec::new();
+    for m in models {
+        for r in &m.roots {
+            if let Some(n) = &r.name {
+                if let Some(first) = seen.get(n) {
+                    faults.push(format!("{}:{}:{}: root package {n} is already defined in {first}", m.path, r.span.line, r.span.col));
+                } else {
+                    seen.insert(n.clone(), m.path.clone());
+                }
+            }
+        }
+    }
+    faults
+}
+
+/// A staged diff of an append-only file may add lines only. The closing
+/// brace of the package may move.
+pub fn check_append_only(path: &str, diff: &str) -> Vec<String> {
+    let mut faults = Vec::new();
+    for line in diff.lines() {
+        if line.starts_with("---") {
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix('-') {
+            if rest.trim() == "}" || rest.trim().is_empty() {
+                continue;
+            }
+            faults.push(format!("{path}: append-only, a line was removed or changed: {}", rest.trim()));
+        }
+    }
+    faults
+}
