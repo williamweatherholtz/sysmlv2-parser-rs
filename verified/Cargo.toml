@@ -15,3 +15,8 @@ verify = true
 
 [lints.rust]
 unsafe_code = "forbid"
+
+[lints.clippy]
+# Verus reads `d = d + 1` and `&Vec<T>`; the proofs are written in that form.
+assign_op_pattern = "allow"
+ptr_arg = "allow"
