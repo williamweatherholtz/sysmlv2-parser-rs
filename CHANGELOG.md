@@ -9,4 +9,5 @@ First release.
 - Gate under a policy file: library and content directories, allowed usage kinds and statements, metadata exceptions, approved connections with end types, append-only files.
 - Verified kernel: Verus proves the bracket matcher, the token cursor and the text position.
 - Strict lints: no indexing, no unchecked arithmetic, no `unwrap`, no `panic`.
+- Feature paths such as `car.engine.port` resolve through types and inheritance. Every end of a connection, interface, allocation, binding, flow or succession must resolve.
 - `sysml parse`, `sysml check [--staged]`, `sysml version`.

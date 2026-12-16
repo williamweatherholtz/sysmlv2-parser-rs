@@ -173,11 +173,52 @@ impl Resolver {
         self.resolve(s.parent.or(Some(id)), t)
     }
 
-    /// The scope a feature path such as `a.b` names from a scope: the first
-    /// segment resolves in scope, each later segment is a member of the type
-    /// of the one before, or of the element itself.
+    /// The scope a feature path such as `a.b.c` names from a scope. The
+    /// qualified part resolves in scope. Each chain segment is a member of
+    /// the element before it, of that element's type, or of a definition
+    /// the type specializes.
     pub fn feature(&self, from: Option<usize>, name: &QName) -> Option<usize> {
-        self.resolve(from, name)
+        let mut id = self.resolve(from, name)?;
+        for seg in &name.chain {
+            id = self.owned_or_inherited(id, seg, 0)?;
+        }
+        Some(id)
+    }
+
+    /// A member named `seg` of `id`, of its type, or of what its type
+    /// specializes.
+    fn owned_or_inherited(&self, id: usize, seg: &str, depth: usize) -> Option<usize> {
+        if depth > 32 {
+            return None;
+        }
+        let s = self.scopes.get(id)?;
+        if let Some(&m) = s.members.get(seg) {
+            return Some(m);
+        }
+        let from = s.parent.or(Some(id));
+        for q in s.typings.iter().chain(s.specializations.iter()) {
+            if let Some(t) = self.resolve(from, q) {
+                if t != id {
+                    if let Some(m) = self.owned_or_inherited(t, seg, depth.saturating_add(1)) {
+                        return Some(m);
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    /// Whether a connector end or statement target names a feature.
+    pub fn feature_resolves(&self, from: Option<usize>, name: &QName) -> bool {
+        if name
+            .parts
+            .first()
+            .map(|p| stdlib::is_standard(p))
+            .unwrap_or(false)
+        {
+            return true;
+        }
+        self.feature(from, name).is_some()
     }
 
     /// Whether `def` is `target` or specializes it, directly or through a chain.
@@ -319,20 +360,43 @@ fn visit_element<'a>(
     }
 }
 
-/// Resolve every typing, specialization and import reference of every model.
+/// Resolve every typing, specialization and import reference of every model,
+/// and every end of a connector. A redefinition or subsetting reference is
+/// not checked: its target may be inherited, and when the parent is in scope
+/// the reference is right by construction.
 pub fn check(models: &[Model]) -> Vec<Unresolved> {
     let ix = Resolver::build(models);
     let mut out = Vec::new();
     visit(&ix, models, &mut |m, el, scope, own| {
         let from = scope.or(own);
+        let connector = match &el.kind {
+            Kind::Usage(k) => matches!(
+                k.as_str(),
+                "connection"
+                    | "interface"
+                    | "allocation"
+                    | "binding"
+                    | "flow"
+                    | "succession"
+                    | "succession flow"
+            ),
+            Kind::Relationship(k) => matches!(k.as_str(), "connect" | "bind" | "allocate" | "flow"),
+            _ => false,
+        };
         for r in &el.refs {
-            if !matches!(
-                r.role,
-                RefRole::Typing | RefRole::Specialization | RefRole::Import
-            ) {
-                continue;
-            }
-            if !ix.resolves(from, &r.name) {
+            let ok = match r.role {
+                RefRole::Typing | RefRole::Specialization | RefRole::Import => {
+                    ix.resolves(from, &r.name)
+                }
+                // A connector end is a feature path, looked up from the connector's
+                // own scope first, then from the enclosing scope.
+                RefRole::Target if connector => {
+                    ix.feature_resolves(own.or(scope), &r.name)
+                        || ix.feature_resolves(scope, &r.name)
+                }
+                _ => true,
+            };
+            if !ok {
                 out.push(Unresolved {
                     path: m.path.clone(),
                     span: r.name.span,

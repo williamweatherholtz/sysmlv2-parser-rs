@@ -84,6 +84,6 @@ cargo verus verify -p sysml-verified # needs the verus release on PATH and rust 
 
 ## Limits
 
-- Expression text is not checked.
-- A redefinition or subsetting reference is not resolved, because its target may be inherited.
-- Feature paths such as `a.b.c` resolve by their first segment only.
+- Expression text is not checked. A value or a constraint body is consumed as a balanced token run.
+- A redefinition or subsetting reference is not resolved on purpose. When the parent is in scope the reference is right by construction. When it is not, no check can say more.
+- A feature path such as `car.engine.port` resolves segment by segment through owned members, the element's type and what that type specializes. Every connector end must resolve.

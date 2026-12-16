@@ -438,21 +438,30 @@ impl Parser {
             self.bump();
             parts.push(self.ident()?);
         }
-        Ok(QName { parts, span })
+        Ok(QName {
+            parts,
+            chain: Vec::new(),
+            span,
+        })
+    }
+
+    /// A qualified name with an optional feature chain: `A::b.c.d`.
+    fn feature_path(&mut self) -> PResult<QName> {
+        let mut name = self.qname()?;
+        while self.is_punct(".") && matches!(self.peek_at(1), Tok::Ident(_) | Tok::Quoted(_)) {
+            self.bump();
+            name.chain.push(self.ident()?);
+        }
+        Ok(name)
     }
 
     fn qname_list(&mut self, role: RefRole, el: &mut Element) -> PResult<()> {
         loop {
-            let name = self.qname()?;
+            let name = self.feature_path()?;
             el.refs.push(Reference {
                 role: role.clone(),
                 name,
             });
-            // A feature chain `a.b.c` names a nested feature.
-            while self.is_punct(".") && matches!(self.peek_at(1), Tok::Ident(_) | Tok::Quoted(_)) {
-                self.bump();
-                self.ident()?;
-            }
             if !self.eat_punct(",") {
                 break;
             }
@@ -917,14 +926,11 @@ impl Parser {
             {
                 if matches!(self.peek_at(1), Tok::Punct(".")) {
                     // `flow a.b to c.d`: a feature chain, not a name.
-                    let name = self.qname()?;
+                    let name = self.feature_path()?;
                     el.refs.push(Reference {
                         role: RefRole::Target,
                         name,
                     });
-                    while self.eat_punct(".") {
-                        self.ident()?;
-                    }
                 } else {
                     if let Some(end) = el.name.take() {
                         el.prefixes.push(format!("end:{end}"));
@@ -1121,14 +1127,11 @@ impl Parser {
                         && !PREFIXES.contains(&w.as_str())
                         && !self.is_kind_word(w) =>
                 {
-                    let name = self.qname()?;
+                    let name = self.feature_path()?;
                     el.refs.push(Reference {
                         role: RefRole::Target,
                         name,
                     });
-                    while self.eat_punct(".") {
-                        self.ident()?;
-                    }
                 }
                 _ => {
                     self.bump();

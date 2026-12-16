@@ -15,14 +15,22 @@ pub struct Span {
 pub struct QName {
     /// The segments between `::`.
     pub parts: Vec<String>,
+    /// The feature chain after the name: the segments between `.`, as in
+    /// `vehicle.engine.port`. Empty for a plain name.
+    pub chain: Vec<String>,
     /// Where the name starts.
     pub span: Span,
 }
 
 impl QName {
-    /// The name joined with `::`.
+    /// The name joined with `::`, then the chain joined with `.`.
     pub fn text(&self) -> String {
-        self.parts.join("::")
+        let mut s = self.parts.join("::");
+        for c in &self.chain {
+            s.push('.');
+            s.push_str(c);
+        }
+        s
     }
     /// The last segment.
     pub fn last(&self) -> &str {
