@@ -1,3 +1,6 @@
+//! The `sysml` command: `parse` prints the tree of a file, `check` runs the
+//! gate of a repository under its policy.
+
 use sysml::ast::{Element, Kind};
 use sysml::gate;
 use std::path::{Path, PathBuf};
@@ -6,11 +9,11 @@ use std::process::ExitCode;
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
-        Some("parse") => parse(&args[1..]),
-        Some("check") => check(&args[1..]),
+        Some("parse") => parse(args.get(1..).unwrap_or(&[])),
+        Some("check") => check(args.get(1..).unwrap_or(&[])),
         _ => {
             eprintln!(
-                "usage:\n  sysml parse <file.sysml>...\n  sysml check [--staged] [--root <dir>] [--library <dir>]... [--content <dir>]... [--append-only <file>]... <dir>..."
+                "usage:\n  sysml parse <file.sysml>...\n  sysml check [--staged] [--root <dir>] [--policy <file>]"
             );
             ExitCode::from(2)
         }
@@ -64,51 +67,42 @@ fn print_tree(e: &Element, depth: usize) {
         if refs.is_empty() { String::new() } else { format!("  ({})", refs.join(", ")) },
     );
     for m in &e.members {
-        print_tree(m, depth + 1);
+        print_tree(m, depth.saturating_add(1));
     }
 }
 
 fn check(args: &[String]) -> ExitCode {
     let mut staged = false;
     let mut root: Option<PathBuf> = None;
-    let mut policy = gate::Policy::default();
-    let mut dirs: Vec<String> = Vec::new();
+    let mut policy_path: Option<PathBuf> = None;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--staged" => staged = true,
             "--root" => root = it.next().map(PathBuf::from),
-            "--library" => {
-                if let Some(d) = it.next() {
-                    policy.library_dirs.push(d.clone());
-                    dirs.push(d.clone());
-                }
-            }
-            "--content" => {
-                if let Some(d) = it.next() {
-                    policy.content_dirs.push(d.clone());
-                    dirs.push(d.clone());
-                }
-            }
-            "--append-only" => {
-                if let Some(f) = it.next() {
-                    policy.append_only.push(f.clone());
-                }
-            }
-            d if d.starts_with("--") => {
-                eprintln!("unknown flag {d}");
+            "--policy" => policy_path = it.next().map(PathBuf::from),
+            d => {
+                eprintln!("unknown argument {d}");
                 return ExitCode::from(2);
             }
-            d => dirs.push(d.to_string()),
         }
     }
-    if dirs.is_empty() {
-        eprintln!("no directory given");
-        return ExitCode::from(2);
-    }
+    let root = root.unwrap_or_else(repo_root);
+    let policy_path = policy_path.unwrap_or_else(|| root.join("sysml.policy.toml"));
+    let policy = match gate::Policy::load(&policy_path) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(2);
+        }
+    };
+    let mut dirs: Vec<String> = policy.dirs.library.iter().chain(policy.dirs.content.iter()).cloned().collect();
     dirs.sort();
     dirs.dedup();
-    let root = root.unwrap_or_else(repo_root);
+    if dirs.is_empty() {
+        eprintln!("{}: no directory under [dirs]", policy_path.display());
+        return ExitCode::from(2);
+    }
     let sources = if staged { gate::staged_sources(&root, &dirs) } else { gate::worktree_sources(&root, &dirs) };
     let sources = match sources {
         Ok(s) => s,
@@ -119,7 +113,7 @@ fn check(args: &[String]) -> ExitCode {
     };
     let mut diffs = Vec::new();
     if staged {
-        for f in &policy.append_only {
+        for f in &policy.dirs.append_only {
             match gate::git(&root, &["diff", "--cached", "-U0", "--", f]) {
                 Ok(d) => diffs.push((f.clone(), d)),
                 Err(e) => {

@@ -1,3 +1,6 @@
+[workspace]
+members = [".", "verified"]
+
 [package]
 name = "sysml"
 version = "0.1.0"
@@ -14,3 +17,24 @@ name = "sysml"
 path = "src/lib.rs"
 
 [dependencies]
+sysml-verified = { path = "verified" }
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "deny"
+rust_2018_idioms = { level = "deny", priority = -1 }
+unused_qualifications = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+indexing_slicing = "deny"
+arithmetic_side_effects = "deny"

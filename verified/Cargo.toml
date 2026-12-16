@@ -1,0 +1,17 @@
+[package]
+name = "sysml-verified"
+version = "0.1.0"
+edition = "2021"
+description = "The verified scanning kernel of the sysml parser: token cursor and balanced-bracket matching, proved with Verus"
+license = "MIT"
+
+[dependencies]
+vstd = { git = "https://github.com/verus-lang/verus", rev = "c2ee7483d80a0141c54b29955b53c1b4f8774bf6", package = "vstd" }
+verus_builtin = { git = "https://github.com/verus-lang/verus", rev = "c2ee7483d80a0141c54b29955b53c1b4f8774bf6", package = "verus_builtin" }
+verus_builtin_macros = { git = "https://github.com/verus-lang/verus", rev = "c2ee7483d80a0141c54b29955b53c1b4f8774bf6", package = "verus_builtin_macros" }
+
+[package.metadata.verus]
+verify = true
+
+[lints.rust]
+unsafe_code = "forbid"

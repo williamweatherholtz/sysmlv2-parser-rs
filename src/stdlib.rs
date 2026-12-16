@@ -2,6 +2,7 @@
 //! reference whose first segment is one of these resolves without the
 //! library source being present.
 
+/// The root package names.
 pub const PACKAGES: &[&str] = &[
     // KerML kernel semantic library
     "Base", "Links", "Occurrences", "Objects", "Performances", "Transfers", "Metaobjects",
@@ -26,6 +27,7 @@ pub const PACKAGES: &[&str] = &[
     "CauseAndEffect", "StandardViewDefinitions", "Analysis",
 ];
 
+/// Whether `root` is a standard library package name.
 pub fn is_standard(root: &str) -> bool {
     PACKAGES.contains(&root)
 }

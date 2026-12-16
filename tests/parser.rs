@@ -1,3 +1,6 @@
+//! Parser and gate behaviour on small inputs.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing, clippy::arithmetic_side_effects, clippy::unreadable_literal, clippy::missing_panics_doc)]
+
 use sysml::ast::Kind;
 use sysml::gate::{self, Source};
 use sysml::parse_file;
@@ -28,7 +31,7 @@ fn src(path: &str, text: &str) -> Source {
 }
 
 fn policy() -> gate::Policy {
-    gate::Policy { library_dirs: vec!["library".into()], content_dirs: vec!["model".into()], append_only: vec![] }
+    gate::Policy::parse("[dirs]\nlibrary = [\"library\"]\ncontent = [\"model\"]\n").unwrap()
 }
 
 #[test]

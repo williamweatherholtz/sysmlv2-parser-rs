@@ -1,26 +1,78 @@
 # sysml
 
-A SysML v2 textual-notation parser, name resolver and model gate, in Rust with no dependencies.
+A SysML v2 textual-notation parser, name resolver and model gate, in Rust.
 
 ## What it does
 
-- Parses packages, library packages, imports, aliases, comments, definitions, usages and the keyword-led relationship statements. Expressions are consumed as balanced token runs, not parsed.
-- Resolves every typing, specialization and import reference against the parsed files and the root package names of the SysML v2 standard libraries.
-- Gates a repository: a library directory holds library packages only, a content directory holds packages and no definition, an append-only file gains lines only.
+- Parses every file of the official SysML v2 release corpus: 310 `.sysml` and 94 `.kerml` files at commit `15e8a465`. Packages, imports, aliases, comments, notes, definitions, usages, KerML classifiers and features, and every keyword statement. Expressions are consumed as balanced token runs, not parsed.
+- Resolves every typing, specialization and import reference against the parsed files and the root package names of the standard libraries.
+- Gates a repository under a policy: which directories hold library packages and which hold content, which usage kinds and statements content may use, whether metadata is allowed and with which exceptions, which connection definitions are approved edges and what their ends must be, and which files are append-only.
+
+## Correctness
+
+Three layers, each with its own evidence:
+
+| Layer | Claim | Evidence |
+|---|---|---|
+| Verified kernel (`verified/`) | The bracket matcher returns the first position where nesting depth returns to zero, and always stops. The token cursor never passes the last token. The text position advances by one character and keeps line and column consistent. | Verus proves every `ensures`. `cargo verus verify -p sysml-verified`. |
+| Parser | No panic and no infinite loop on any input. | Clippy denies indexing, slicing, unchecked arithmetic, `unwrap`, `expect` and `panic`. A progress guard refuses a body member that consumes no token. `tests/robustness.rs` runs random bytes, token soups and mutated models. |
+| Grammar | Accepts the language. | `tests/corpus.rs` parses the whole release corpus. |
+
+The parser is not proved against the SysML v2 grammar. The verified kernel is small on purpose: the proof covers the scanning primitives the parser's bounds and termination rest on, not the grammar.
 
 ## Use
 
 ```
 cargo install --path .
 sysml parse model/decisions.sysml
-sysml check --library library --content model --append-only model/decisions.sysml
-sysml check --staged --library library --content model --append-only model/decisions.sysml
+sysml check                      # reads sysml.policy.toml at the repository root
+sysml check --staged             # reads the git index, for a pre-commit hook
 ```
 
-`check` reads the working tree. `--staged` reads the git index instead, for a pre-commit hook. Faults print as `path:line:col: message` and the exit code is 1.
+Faults print as `path:line:col: message` and the exit code is 1.
+
+## Policy
+
+```toml
+[dirs]
+library = ["library"]
+content = ["model"]
+append_only = ["model/decisions.sysml"]
+
+[library]
+metadata = false
+metadata_exceptions = []
+connections_approved = true
+
+[content]
+usages = ["part", "attribute", "connection", ""]
+statements = ["satisfy"]
+metadata = false
+metadata_exceptions = []
+
+[connections]
+untyped = false
+typed_by_approved = true
+
+[[connection]]
+type = "Governance::Supersedes"
+from = "Governance::Decision"
+to = "Governance::Decision"
+```
+
+Every list is an allow-list. An empty list permits everything of its sort. A connection end must be typed by the named definition or one that specializes it. `*` accepts any end.
+
+## Develop
+
+```
+sh scripts/corpus.sh                 # fetch the corpus into target/corpus
+cargo clippy --all-targets           # lints are errors
+cargo test --release
+cargo verus verify -p sysml-verified # needs the verus release on PATH and rust 1.100.1
+```
 
 ## Limits
 
-- Expressions inside a value or a constraint body are not checked.
+- Expression text is not checked.
 - A redefinition or subsetting reference is not resolved, because its target may be inherited.
-- Feature paths such as `a.b.c` in a connector are not resolved.
+- Feature paths such as `a.b.c` resolve by their first segment only.

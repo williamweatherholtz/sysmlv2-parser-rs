@@ -1,71 +1,107 @@
 //! The syntax tree the parser builds. One `Element` per definition, usage,
 //! package, import or relationship statement. Expressions are kept as text.
 
+/// A position in a file: line and column, both from 1.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Span {
+    /// Line, from 1.
     pub line: usize,
+    /// Column, from 1.
     pub col: usize,
 }
 
 /// A qualified name as written: `A::B::C`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QName {
+    /// The segments between `::`.
     pub parts: Vec<String>,
+    /// Where the name starts.
     pub span: Span,
 }
 
 impl QName {
+    /// The name joined with `::`.
     pub fn text(&self) -> String {
         self.parts.join("::")
     }
+    /// The last segment.
     pub fn last(&self) -> &str {
         self.parts.last().map(String::as_str).unwrap_or("")
     }
 }
 
+/// What an element is.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Kind {
+    /// `package`.
     Package,
+    /// `library package` or `standard library package`.
     LibraryPackage,
+    /// `import`.
     Import,
+    /// `alias`.
     Alias,
+    /// `doc`, `comment`, a bare block comment, `locale`, or `rep`.
     Comment,
+    /// A definition. The word is the kind, such as `part` or `requirement`.
     Definition(String),
+    /// A usage. The word is the kind, empty for an inferred usage.
     Usage(String),
+    /// A keyword statement such as `satisfy` or `connect`, or `expression`.
     Relationship(String),
 }
 
+/// The role a referenced name plays on its element.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RefRole {
+    /// `: T`, `defined by T`, `#T`, `@T`, `~T`.
     Typing,
+    /// `:> T` on a definition, `specializes`, `subtype`, `subclassifier`.
     Specialization,
+    /// `:>> f`, `redefines`.
     Redefinition,
+    /// `:> f` on a usage, `::>`, `subsets`, `references`.
     Subsetting,
+    /// The target of `import`.
     Import,
+    /// A feature named in a tail, an alias, an `about` or a statement.
     Target,
 }
 
+/// A name an element refers to, with its role.
 #[derive(Debug, Clone)]
 pub struct Reference {
+    /// The role.
     pub role: RefRole,
+    /// The name as written.
     pub name: QName,
 }
 
+/// One node of the tree.
 #[derive(Debug, Clone)]
 pub struct Element {
+    /// What the element is.
     pub kind: Kind,
+    /// Prefix words such as `abstract`, `end`, `in`, `#Meta`, `end:name`.
     pub prefixes: Vec<String>,
+    /// The declared name, when there is one.
     pub name: Option<String>,
+    /// Where the element starts.
     pub span: Span,
+    /// Every name the element refers to.
     pub refs: Vec<Reference>,
+    /// Owned members, in order.
     pub members: Vec<Element>,
+    /// Whether a `{ ... }` body was written.
     pub has_body: bool,
     /// For `Import`: `*`, `**` or empty.
     pub import_scope: String,
+    /// `public`, `private` or `protected`, when written.
     pub visibility: Option<String>,
 }
 
 impl Element {
+    /// An element of `kind` at `span` with nothing else set.
     pub fn new(kind: Kind, span: Span) -> Self {
         Element {
             kind,
@@ -80,10 +116,12 @@ impl Element {
         }
     }
 
+    /// Whether the element is a definition.
     pub fn is_definition(&self) -> bool {
         matches!(self.kind, Kind::Definition(_))
     }
 
+    /// Whether the element is a package of either kind.
     pub fn is_package(&self) -> bool {
         matches!(self.kind, Kind::Package | Kind::LibraryPackage)
     }
@@ -97,8 +135,11 @@ impl Element {
     }
 }
 
+/// One parsed file.
 #[derive(Debug, Clone)]
 pub struct Model {
+    /// The path the file was read from, as given.
     pub path: String,
+    /// The top-level elements.
     pub roots: Vec<Element>,
 }

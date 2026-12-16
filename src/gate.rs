@@ -5,27 +5,22 @@
 //! which hold content without definitions, and which files are append-only.
 
 use crate::ast::{Element, Kind, Model};
-use crate::parser::parse_file;
 use crate::resolve;
+use crate::parser::parse_file;
 use std::collections::HashMap;
 use std::path::Path;
 use std::process::Command;
 
+/// One file to check.
 pub struct Source {
+    /// Path relative to the repository root, with `/` separators.
     pub path: String,
+    /// The file's text.
     pub text: String,
 }
 
-/// What the gate enforces beyond syntax and name resolution.
-#[derive(Debug, Clone, Default)]
-pub struct Policy {
-    /// Directories whose files hold library packages only.
-    pub library_dirs: Vec<String>,
-    /// Directories whose files hold plain packages and no definition.
-    pub content_dirs: Vec<String>,
-    /// Files whose staged diff may add lines only.
-    pub append_only: Vec<String>,
-}
+pub use crate::policy::Policy;
+use crate::checks;
 
 /// `.sysml` files under `dirs` from the git index (staged content).
 pub fn staged_sources(root: &Path, dirs: &[String]) -> Result<Vec<Source>, String> {
@@ -73,6 +68,7 @@ fn collect(dir: &Path, root: &Path, out: &mut Vec<Source>) -> Result<(), String>
     Ok(())
 }
 
+/// Run git in `root` and return its standard output.
 pub fn git(root: &Path, args: &[&str]) -> Result<String, String> {
     let out = Command::new("git").args(args).current_dir(root).output().map_err(|e| format!("git: {e}"))?;
     if !out.status.success() {
@@ -99,6 +95,7 @@ pub fn run(sources: &[Source], policy: &Policy, staged_diffs: &[(String, String)
     faults.extend(check_homes(&models, policy));
     faults.extend(check_root_names(&models));
     faults.extend(resolve::check(&models).iter().map(|u| u.to_string()));
+    faults.extend(checks::run(&models, policy));
     for (path, diff) in staged_diffs {
         faults.extend(check_append_only(path, diff));
     }
@@ -117,8 +114,8 @@ fn under(path: &str, dirs: &[String]) -> bool {
 fn check_homes(models: &[Model], policy: &Policy) -> Vec<String> {
     let mut faults = Vec::new();
     for m in models {
-        let in_library = under(&m.path, &policy.library_dirs);
-        let in_model = under(&m.path, &policy.content_dirs);
+        let in_library = under(&m.path, &policy.dirs.library);
+        let in_model = under(&m.path, &policy.dirs.content);
         if !in_library && !in_model {
             continue;
         }

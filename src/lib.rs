@@ -1,7 +1,15 @@
+//! A SysML v2 textual-notation parser, name resolver and model gate.
+//!
+//! `parse_file` turns one file into a tree of elements. `resolve::check`
+//! resolves names across files. `gate::run` runs every check a pre-commit
+//! hook needs, under a `policy::Policy`.
+
 pub mod ast;
+pub mod checks;
 pub mod gate;
 pub mod lexer;
 pub mod parser;
+pub mod policy;
 pub mod resolve;
 pub mod stdlib;
 
