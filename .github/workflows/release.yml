@@ -58,7 +58,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.target }}
-          path: scanml-*.*
+          path: |
+            scanml-*.tar.gz
+            scanml-*.zip
 
   publish:
     needs: build

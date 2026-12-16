@@ -1,0 +1,264 @@
+{
+  "schema": 1,
+  "started_utc": "2026-12-16T20:06:21Z",
+  "finished_utc": "2026-12-16T20:08:07Z",
+  "note": "harness baseline; Penumbra working tree has uncommitted changes",
+  "method": {
+    "stdout": "discarded (DEVNULL); timing covers read, parse, tree print",
+    "wall": "time.perf_counter around process spawn and exit",
+    "peak_memory": "GetProcessMemoryInfo PeakWorkingSetSize (Windows) / wait4 ru_maxrss (Unix)",
+    "repeat": 3,
+    "startup_runs": 10,
+    "cmdline_budget": 24000,
+    "skip_dirs": [
+      ".git",
+      "node_modules",
+      "target"
+    ]
+  },
+  "parser": {
+    "repo_commit": "da80b3046285984503556fef6e0236fcb4abfced",
+    "repo_branch": "main",
+    "repo_commit_time": "2026-12-16T12:59:12-07:00",
+    "repo_dirty": [],
+    "source_commits_after_binary": [
+      "b577dfc 2026-12-16T12:55:51-07:00 Feature paths resolve through types and inheritance, connector ends must resolve"
+    ],
+    "source_dirty": [],
+    "version_output": "sysml 0.1.0",
+    "binary_path": "target/release/sysml.exe",
+    "binary_sha256": "d4b3b00edbd4adbd76672c1bab1e1af725f1b367ab4851787309582c55cf0c2a",
+    "binary_bytes": 914432,
+    "binary_mtime_utc": "2026-12-16T19:55:34Z",
+    "cargo_profiles": "(none: cargo defaults)",
+    "cargo_config": null,
+    "env": {},
+    "rustc": "rustc 1.99.0 (b940084d7 2026-09-28)\nbinary: rustc\ncommit-hash: b940084d7eb6a299eb4bfeb8e34901bc051e7ac4\ncommit-date: 2026-09-28\nhost: x86_64-pc-windows-msvc\nrelease: 1.99.0\nLLVM version: 23.1.1",
+    "cargo": "cargo 1.99.0 (5f94df478 2026-08-27)",
+    "cargo_build": "fresh"
+  },
+  "machine": {
+    "label": "surface-laptop-studio-2",
+    "machine_id": "f663eeab9fbe",
+    "platform": "Windows-11-10.0.26200-SP0",
+    "arch": "AMD64",
+    "python": "3.14.3",
+    "logical_cpus": 20,
+    "cpu_model": "13th Gen Intel(R) Core(TM) i7-13800H",
+    "cpu_cores": 14,
+    "cpu_logical": 20,
+    "cpu_max_mhz": 2900,
+    "cpu_current_mhz": 2900,
+    "cpu_load_pct": 26,
+    "ram_bytes": 68535443456,
+    "ram_free_bytes": 35441582080,
+    "vendor": "Microsoft Corporation",
+    "model": "Surface Laptop Studio 2",
+    "os_caption": "Microsoft Windows 11 Enterprise",
+    "os_version": "10.0.26200",
+    "os_build": "26200",
+    "power_plan": "Power Scheme GUID: 381b4222-f694-41f0-9685-ff5bb260df2e  (Balanced)",
+    "on_battery": false,
+    "battery_pct": 79,
+    "defender_realtime": true,
+    "disks": [
+      {
+        "media": "SSD",
+        "size_bytes": 1024209543168,
+        "name": "KXG80ZNV1T02-KIOXIA",
+        "bus": "NVMe"
+      }
+    ],
+    "corpus_volume": "C:"
+  },
+  "corpus": {
+    "root": "../Penumbra",
+    "manifest_sha256": "358531e7adaa1957e97f5db8927c63fafd3aab97b18ac23fb6a06629006b6aef",
+    "files": 1384,
+    "bytes": 711549019,
+    "lines": 5022306,
+    "git_commit": "1c0edc88c04ba2bd63b6be7d81636a86fc90d02b",
+    "pinned_commit": null,
+    "git_dirty_entries": 1668,
+    "name": "penumbra"
+  },
+  "startup": {
+    "runs": 10,
+    "min_ms": 10.8,
+    "median_ms": 15.004999999999999
+  },
+  "per_file": [
+    {
+      "path": ".engine/decisions/1001-microkernel-hexagonal-core.sysml",
+      "bytes": 2830,
+      "lines": 25,
+      "sha256": "632385488e894db482e5001f3f5f41a7c4617cddbf70a3b61070de068b2ef48c",
+      "repeat": 3,
+      "wall_ms": [
+        17.16,
+        31.44,
+        16.07
+      ],
+      "wall_min_ms": 16.07,
+      "wall_median_ms": 17.16,
+      "mib_per_s": 0.17,
+      "cpu_user_ms_min": 0.0,
+      "cpu_kernel_ms_min": 15.62,
+      "peak_rss_bytes_max": 4780032,
+      "peak_rss_per_input_byte": 1689.06,
+      "exit": 0,
+      "faults": []
+    },
+    {
+      "path": "shadow/captures/157/VERTC.sysml",
+      "bytes": 6760822,
+      "lines": 59980,
+      "sha256": "6e46d690ef737967c8431c150bd748b75fee174fa0760c536d7c04b9bba093c7",
+      "repeat": 3,
+      "wall_ms": [
+        308.45,
+        352.77,
+        324.75
+      ],
+      "wall_min_ms": 308.45,
+      "wall_median_ms": 324.75,
+      "mib_per_s": 20.9,
+      "cpu_user_ms_min": 187.5,
+      "cpu_kernel_ms_min": 93.75,
+      "peak_rss_bytes_max": 73379840,
+      "peak_rss_per_input_byte": 10.85,
+      "exit": 0,
+      "faults": []
+    },
+    {
+      "path": "shadow/captures/157/ReviewHistory.sysml",
+      "bytes": 17053359,
+      "lines": 345453,
+      "sha256": "25b5af6611d23bf58c704872200220df55d188f765170b7e6858b81d9f91a041",
+      "repeat": 3,
+      "wall_ms": [
+        1386.66,
+        1241.22,
+        1171.89
+      ],
+      "wall_min_ms": 1171.89,
+      "wall_median_ms": 1241.22,
+      "mib_per_s": 13.88,
+      "cpu_user_ms_min": 765.62,
+      "cpu_kernel_ms_min": 343.75,
+      "peak_rss_bytes_max": 304418816,
+      "peak_rss_per_input_byte": 17.85,
+      "exit": 0,
+      "faults": []
+    },
+    {
+      "path": "shadow/captures/157/TSTRN.sysml",
+      "bytes": 131415618,
+      "lines": 767971,
+      "sha256": "da10010e0bcfd04220b66add502bf2abe910d36e29122ec52eee4c56c5ac66b6",
+      "repeat": 3,
+      "wall_ms": [
+        3754.58,
+        3808.13,
+        3605.37
+      ],
+      "wall_min_ms": 3605.37,
+      "wall_median_ms": 3754.58,
+      "mib_per_s": 34.76,
+      "cpu_user_ms_min": 2125.0,
+      "cpu_kernel_ms_min": 1203.12,
+      "peak_rss_bytes_max": 1020342272,
+      "peak_rss_per_input_byte": 7.76,
+      "exit": 0,
+      "faults": []
+    },
+    {
+      "path": "shadow/captures/157/baselines/kept-282.sysml",
+      "bytes": 154864735,
+      "lines": 1026873,
+      "sha256": "9bd51166e1e3e6697947eda9384ab89e18807ece7f9d257835fe3a0f440aacd6",
+      "repeat": 3,
+      "wall_ms": [
+        5117.82,
+        5856.62,
+        5303.06
+      ],
+      "wall_min_ms": 5117.82,
+      "wall_median_ms": 5303.06,
+      "mib_per_s": 28.86,
+      "cpu_user_ms_min": 3062.5,
+      "cpu_kernel_ms_min": 1796.88,
+      "peak_rss_bytes_max": 1376288768,
+      "peak_rss_per_input_byte": 8.89,
+      "exit": 0,
+      "faults": []
+    },
+    {
+      "path": "shadow/captures/157/baselines/auto-20261015T065426Z.sysml",
+      "bytes": 154864869,
+      "lines": 1026875,
+      "sha256": "ffe2600c3fe3ee723dc0bde0b765cdafd3b68b03ca33318b17d10605c06fdab1",
+      "repeat": 3,
+      "wall_ms": [
+        5251.62,
+        5337.54,
+        5169.63
+      ],
+      "wall_min_ms": 5169.63,
+      "wall_median_ms": 5251.62,
+      "mib_per_s": 28.57,
+      "cpu_user_ms_min": 3109.38,
+      "cpu_kernel_ms_min": 1921.88,
+      "peak_rss_bytes_max": 1376329728,
+      "peak_rss_per_input_byte": 8.89,
+      "exit": 0,
+      "faults": []
+    },
+    {
+      "path": "shadow/captures/157/Shadow.sysml",
+      "bytes": 216463058,
+      "lines": 1459146,
+      "sha256": "7812051fbc5c9b730acc3ddd28097750533043c0e9f857fc1ab2166758c33e16",
+      "repeat": 3,
+      "wall_ms": [
+        8429.79,
+        8092.5,
+        8099.62
+      ],
+      "wall_min_ms": 8092.5,
+      "wall_median_ms": 8099.62,
+      "mib_per_s": 25.51,
+      "cpu_user_ms_min": 4718.75,
+      "cpu_kernel_ms_min": 2843.75,
+      "peak_rss_bytes_max": 1766547456,
+      "peak_rss_per_input_byte": 8.16,
+      "exit": 0,
+      "faults": []
+    }
+  ],
+  "full_pass": {
+    "processes": 4,
+    "wall_ms": 24510.8,
+    "cpu_user_ms": 15734.4,
+    "cpu_kernel_ms": 8265.6,
+    "peak_rss_bytes_max": 1766862848,
+    "mib_per_s": 27.69,
+    "files_ok": 1382,
+    "files_faulted": 2,
+    "faults": [
+      {
+        "file": ".engine/schema/penumbra/qms.sysml",
+        "line": 31,
+        "col": 30,
+        "message": "expected a name, found \":\""
+      },
+      {
+        "file": "logs/408-sysml/check.sysml",
+        "line": 3,
+        "col": 5,
+        "message": "unexpected \"part\" after a usage"
+      }
+    ]
+  },
+  "warnings": []
+}
