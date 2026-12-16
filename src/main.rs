@@ -1,19 +1,23 @@
 //! The `sysml` command: `parse` prints the tree of a file, `check` runs the
 //! gate of a repository under its policy.
 
-use sysml::ast::{Element, Kind};
-use sysml::gate;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use sysml::ast::{Element, Kind};
+use sysml::gate;
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
+        Some("version" | "--version" | "-V") => {
+            println!("sysml {}", env!("CARGO_PKG_VERSION"));
+            ExitCode::SUCCESS
+        }
         Some("parse") => parse(args.get(1..).unwrap_or(&[])),
         Some("check") => check(args.get(1..).unwrap_or(&[])),
         _ => {
             eprintln!(
-                "usage:\n  sysml parse <file.sysml>...\n  sysml check [--staged] [--root <dir>] [--policy <file>]"
+                "usage:\n  sysml parse <file.sysml>...\n  sysml check [--staged] [--root <dir>] [--policy <file>]\n  sysml version"
             );
             ExitCode::from(2)
         }
@@ -50,21 +54,46 @@ fn print_tree(e: &Element, depth: usize) {
     let kind = match &e.kind {
         Kind::Package => "package".to_string(),
         Kind::LibraryPackage => "library package".to_string(),
-        Kind::Import => format!("import{}", if e.import_scope.is_empty() { String::new() } else { format!(" ::{}", e.import_scope) }),
+        Kind::Import => format!(
+            "import{}",
+            if e.import_scope.is_empty() {
+                String::new()
+            } else {
+                format!(" ::{}", e.import_scope)
+            }
+        ),
         Kind::Alias => "alias".to_string(),
         Kind::Comment => "comment".to_string(),
         Kind::Definition(k) => format!("{k} def"),
-        Kind::Usage(k) => if k.is_empty() { "usage".to_string() } else { k.clone() },
+        Kind::Usage(k) => {
+            if k.is_empty() {
+                "usage".to_string()
+            } else {
+                k.clone()
+            }
+        }
         Kind::Relationship(k) => format!("[{k}]"),
     };
-    let refs: Vec<String> = e.refs.iter().map(|r| format!("{:?} {}", r.role, r.name.text())).collect();
+    let refs: Vec<String> = e
+        .refs
+        .iter()
+        .map(|r| format!("{:?} {}", r.role, r.name.text()))
+        .collect();
     println!(
         "{}{} {}{}{}",
         "  ".repeat(depth),
         kind,
         e.name.clone().unwrap_or_default(),
-        if e.prefixes.is_empty() { String::new() } else { format!(" <{}>", e.prefixes.join(" ")) },
-        if refs.is_empty() { String::new() } else { format!("  ({})", refs.join(", ")) },
+        if e.prefixes.is_empty() {
+            String::new()
+        } else {
+            format!(" <{}>", e.prefixes.join(" "))
+        },
+        if refs.is_empty() {
+            String::new()
+        } else {
+            format!("  ({})", refs.join(", "))
+        },
     );
     for m in &e.members {
         print_tree(m, depth.saturating_add(1));
@@ -96,14 +125,24 @@ fn check(args: &[String]) -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let mut dirs: Vec<String> = policy.dirs.library.iter().chain(policy.dirs.content.iter()).cloned().collect();
+    let mut dirs: Vec<String> = policy
+        .dirs
+        .library
+        .iter()
+        .chain(policy.dirs.content.iter())
+        .cloned()
+        .collect();
     dirs.sort();
     dirs.dedup();
     if dirs.is_empty() {
         eprintln!("{}: no directory under [dirs]", policy_path.display());
         return ExitCode::from(2);
     }
-    let sources = if staged { gate::staged_sources(&root, &dirs) } else { gate::worktree_sources(&root, &dirs) };
+    let sources = if staged {
+        gate::staged_sources(&root, &dirs)
+    } else {
+        gate::worktree_sources(&root, &dirs)
+    };
     let sources = match sources {
         Ok(s) => s,
         Err(e) => {

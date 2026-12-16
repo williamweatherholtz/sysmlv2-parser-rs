@@ -29,64 +29,269 @@ type PResult<T> = Result<T, ParseError>;
 const VISIBILITY: &[&str] = &["public", "private", "protected"];
 
 const PREFIXES: &[&str] = &[
-    "abstract", "variation", "individual", "ref", "in", "out", "inout", "derived", "readonly",
-    "end", "nonunique", "ordered", "var", "constant", "portion", "snapshot", "timeslice",
-    "event", "subject", "actor", "objective", "return", "require", "assume", "assert",
-    "perform", "exhibit", "include", "satisfy", "verify", "allocate", "expose", "parallel",
-    "nonunique", "sealed", "individual", "variant", "not", "composite", "sufficient", "all",
-    "member", "chain", "var", "const",
+    "abstract",
+    "variation",
+    "individual",
+    "ref",
+    "in",
+    "out",
+    "inout",
+    "derived",
+    "readonly",
+    "end",
+    "nonunique",
+    "ordered",
+    "var",
+    "constant",
+    "portion",
+    "snapshot",
+    "timeslice",
+    "event",
+    "subject",
+    "actor",
+    "objective",
+    "return",
+    "require",
+    "assume",
+    "assert",
+    "perform",
+    "exhibit",
+    "include",
+    "satisfy",
+    "verify",
+    "allocate",
+    "expose",
+    "parallel",
+    "nonunique",
+    "sealed",
+    "individual",
+    "variant",
+    "not",
+    "composite",
+    "sufficient",
+    "all",
+    "member",
+    "chain",
+    "var",
+    "const",
 ];
 
 const DEF_KINDS: &[&str] = &[
-    "part", "attribute", "item", "port", "action", "state", "connection", "interface",
-    "occurrence", "requirement", "constraint", "concern", "analysis", "verification",
-    "allocation", "metadata", "calc", "flow", "enum", "case", "view", "viewpoint", "rendering",
+    "part",
+    "attribute",
+    "item",
+    "port",
+    "action",
+    "state",
+    "connection",
+    "interface",
+    "occurrence",
+    "requirement",
+    "constraint",
+    "concern",
+    "analysis",
+    "verification",
+    "allocation",
+    "metadata",
+    "calc",
+    "flow",
+    "enum",
+    "case",
+    "view",
+    "viewpoint",
+    "rendering",
     "use",
 ];
 
 const USAGE_KINDS: &[&str] = &[
-    "part", "attribute", "item", "port", "action", "state", "connection", "interface",
-    "occurrence", "requirement", "constraint", "concern", "analysis", "verification",
-    "allocation", "metadata", "calc", "flow", "enum", "case", "view", "viewpoint", "rendering",
-    "use", "binding", "succession", "message", "transition",
+    "part",
+    "attribute",
+    "item",
+    "port",
+    "action",
+    "state",
+    "connection",
+    "interface",
+    "occurrence",
+    "requirement",
+    "constraint",
+    "concern",
+    "analysis",
+    "verification",
+    "allocation",
+    "metadata",
+    "calc",
+    "flow",
+    "enum",
+    "case",
+    "view",
+    "viewpoint",
+    "rendering",
+    "use",
+    "binding",
+    "succession",
+    "message",
+    "transition",
 ];
 
 /// KerML classifier kinds. They take no `def` keyword.
 const KERML_CLASSIFIERS: &[&str] = &[
-    "class", "classifier", "struct", "datatype", "type", "assoc", "behavior", "function",
-    "predicate", "interaction", "metaclass", "namespace",
+    "class",
+    "classifier",
+    "struct",
+    "datatype",
+    "type",
+    "assoc",
+    "behavior",
+    "function",
+    "predicate",
+    "interaction",
+    "metaclass",
+    "namespace",
 ];
 
 /// KerML feature kinds.
 const KERML_FEATURES: &[&str] = &[
-    "feature", "step", "expr", "connector", "binding", "succession", "flow", "multiplicity",
-    "bool", "inv",
+    "feature",
+    "step",
+    "expr",
+    "connector",
+    "binding",
+    "succession",
+    "flow",
+    "multiplicity",
+    "bool",
+    "inv",
 ];
 
 /// Statements led by a keyword that names a relationship or a control step.
 const RELATIONSHIPS: &[&str] = &[
-    "connect", "bind", "flow", "succession", "satisfy", "verify", "allocate", "then", "first",
-    "send", "accept", "dependency", "transition", "entry", "exit", "do", "if", "else", "while",
-    "for", "loop", "until", "assign", "filter", "default", "stakeholder", "frame", "expose",
-    "render", "perform", "exhibit", "include",
-    "require", "assume", "assert", "event", "merge", "decide", "join", "fork", "terminate",
-    "message", "specialization", "subclassifier", "subtype", "redefinition", "typing", "subset",
-    "conjugation", "disjoining", "inverting", "featuring", "disjoint", "inverse", "featured",
+    "connect",
+    "bind",
+    "flow",
+    "succession",
+    "satisfy",
+    "verify",
+    "allocate",
+    "then",
+    "first",
+    "send",
+    "accept",
+    "dependency",
+    "transition",
+    "entry",
+    "exit",
+    "do",
+    "if",
+    "else",
+    "while",
+    "for",
+    "loop",
+    "until",
+    "assign",
+    "filter",
+    "default",
+    "stakeholder",
+    "frame",
+    "expose",
+    "render",
+    "perform",
+    "exhibit",
+    "include",
+    "require",
+    "assume",
+    "assert",
+    "event",
+    "merge",
+    "decide",
+    "join",
+    "fork",
+    "terminate",
+    "message",
+    "specialization",
+    "subclassifier",
+    "subtype",
+    "redefinition",
+    "typing",
+    "subset",
+    "conjugation",
+    "disjoining",
+    "inverting",
+    "featuring",
+    "disjoint",
+    "inverse",
+    "featured",
 ];
 
 /// Words that open the tail of a usage: connector ends, triggers, messages.
 const TAIL_WORDS: &[&str] = &[
-    "connect", "to", "from", "of", "by", "first", "then", "via", "for", "about", "at", "after",
-    "when", "accept", "send", "if", "crosses", "parallel", "terminate", "allocate", "bind",
-    "assign", "new", "do", "entry", "exit", "else", "until", "while", "loop", "in",
+    "connect",
+    "to",
+    "from",
+    "of",
+    "by",
+    "first",
+    "then",
+    "via",
+    "for",
+    "about",
+    "at",
+    "after",
+    "when",
+    "accept",
+    "send",
+    "if",
+    "crosses",
+    "parallel",
+    "terminate",
+    "allocate",
+    "bind",
+    "assign",
+    "new",
+    "do",
+    "entry",
+    "exit",
+    "else",
+    "until",
+    "while",
+    "loop",
+    "in",
 ];
 
 /// Kinds whose body may hold a bare expression.
 const EXPRESSION_BODIES: &[&str] = &[
-    "expr", "function", "predicate", "step", "inv", "bool", "behavior", "interaction",
-    "constraint", "calc", "requirement", "concern", "verification", "if", "while", "until",
-    "assert", "assume", "require", "then", "transition", "do", "entry", "exit", "objective",
-    "analysis", "case", "use case", "action", "return", "subject", "expression",
+    "expr",
+    "function",
+    "predicate",
+    "step",
+    "inv",
+    "bool",
+    "behavior",
+    "interaction",
+    "constraint",
+    "calc",
+    "requirement",
+    "concern",
+    "verification",
+    "if",
+    "while",
+    "until",
+    "assert",
+    "assume",
+    "require",
+    "then",
+    "transition",
+    "do",
+    "entry",
+    "exit",
+    "objective",
+    "analysis",
+    "case",
+    "use case",
+    "action",
+    "return",
+    "subject",
+    "expression",
 ];
 
 struct Parser {
@@ -98,16 +303,30 @@ struct Parser {
 
 /// Parse one file. `path` is kept on the model for messages.
 pub fn parse_file(path: &str, src: &str) -> PResult<Model> {
-    let toks = lex(src).map_err(|e| ParseError { span: e.span, message: e.message })?;
-    let eof = toks.last().cloned().unwrap_or(Token { tok: Tok::Eof, span: Span { line: 1, col: 1 } });
+    let toks = lex(src).map_err(|e| ParseError {
+        span: e.span,
+        message: e.message,
+    })?;
+    let eof = toks.last().cloned().unwrap_or(Token {
+        tok: Tok::Eof,
+        span: Span { line: 1, col: 1 },
+    });
     let classes = toks.iter().map(|t| class_of(&t.tok)).collect();
     let len = toks.len().max(1);
-    let mut p = Parser { toks, classes, cur: Cursor::new(len), eof };
+    let mut p = Parser {
+        toks,
+        classes,
+        cur: Cursor::new(len),
+        eof,
+    };
     let mut roots = Vec::new();
     while !p.at_eof() {
         roots.push(p.member(None)?);
     }
-    Ok(Model { path: path.to_string(), roots })
+    Ok(Model {
+        path: path.to_string(),
+        roots,
+    })
 }
 
 fn class_of(t: &Tok) -> Class {
@@ -183,7 +402,10 @@ impl Parser {
         }
     }
     fn err(&self, message: String) -> ParseError {
-        ParseError { span: self.span(), message }
+        ParseError {
+            span: self.span(),
+            message,
+        }
     }
     fn describe(&self) -> String {
         match self.peek() {
@@ -222,7 +444,10 @@ impl Parser {
     fn qname_list(&mut self, role: RefRole, el: &mut Element) -> PResult<()> {
         loop {
             let name = self.qname()?;
-            el.refs.push(Reference { role: role.clone(), name });
+            el.refs.push(Reference {
+                role: role.clone(),
+                name,
+            });
             // A feature chain `a.b.c` names a nested feature.
             while self.is_punct(".") && matches!(self.peek_at(1), Tok::Ident(_) | Tok::Quoted(_)) {
                 self.bump();
@@ -255,7 +480,9 @@ impl Parser {
 
         let mut el = if self.is_kw("package")
             || (self.is_kw("library") && self.is_kw_at(1, "package"))
-            || (self.is_kw("standard") && self.is_kw_at(1, "library") && self.is_kw_at(2, "package"))
+            || (self.is_kw("standard")
+                && self.is_kw_at(1, "library")
+                && self.is_kw_at(2, "package"))
         {
             self.package()?
         } else if self.is_kw("import") {
@@ -272,7 +499,9 @@ impl Parser {
             self.string()?;
             self.block()?;
             Element::new(Kind::Comment, span)
-        } else if self.is_kw("rep") || (self.is_kw("language") && matches!(self.peek_at(1), Tok::Str(_))) {
+        } else if self.is_kw("rep")
+            || (self.is_kw("language") && matches!(self.peek_at(1), Tok::Str(_)))
+        {
             self.rep()?
         } else if self.is_kw("abstract") && self.is_kw_at(1, "package") {
             self.bump();
@@ -288,7 +517,11 @@ impl Parser {
     fn package(&mut self) -> PResult<Element> {
         let span = self.span();
         self.eat_kw("standard");
-        let kind = if self.eat_kw("library") { Kind::LibraryPackage } else { Kind::Package };
+        let kind = if self.eat_kw("library") {
+            Kind::LibraryPackage
+        } else {
+            Kind::Package
+        };
         self.bump(); // package
         let mut el = Element::new(kind, span);
         el.name = Some(self.name_with_short()?);
@@ -319,7 +552,10 @@ impl Parser {
         while self.is_punct("[") {
             self.balanced("[", "]")?;
         }
-        el.refs.push(Reference { role: RefRole::Import, name });
+        el.refs.push(Reference {
+            role: RefRole::Import,
+            name,
+        });
         self.body_or_semicolon(&mut el, Some("import"))?;
         Ok(el)
     }
@@ -333,7 +569,10 @@ impl Parser {
             return Err(self.err("expected \"for\" in alias".into()));
         }
         let name = self.qname()?;
-        el.refs.push(Reference { role: RefRole::Target, name });
+        el.refs.push(Reference {
+            role: RefRole::Target,
+            name,
+        });
         self.body_or_semicolon(&mut el, Some("alias"))?;
         Ok(el)
     }
@@ -412,7 +651,10 @@ impl Parser {
                 self.bump();
                 Ok(s)
             }
-            _ => Err(self.err(format!("expected a block comment, found {}", self.describe()))),
+            _ => Err(self.err(format!(
+                "expected a block comment, found {}",
+                self.describe()
+            ))),
         }
     }
 
@@ -445,7 +687,10 @@ impl Parser {
                     self.bump();
                     let name = self.qname()?;
                     el.prefixes.push(format!("#{}", name.text()));
-                    el.refs.push(Reference { role: RefRole::Typing, name });
+                    el.refs.push(Reference {
+                        role: RefRole::Typing,
+                        name,
+                    });
                 }
                 // Multiplicity before the kind word, as in `end [1] part x`.
                 Tok::Punct("[") => {
@@ -457,7 +702,10 @@ impl Parser {
                     self.eat_punct(":");
                     let name = self.qname()?;
                     el.kind = Kind::Usage("metadata".into());
-                    el.refs.push(Reference { role: RefRole::Typing, name });
+                    el.refs.push(Reference {
+                        role: RefRole::Typing,
+                        name,
+                    });
                     if self.eat_kw("about") {
                         self.qname_list(RefRole::Target, &mut el)?;
                     }
@@ -473,7 +721,11 @@ impl Parser {
                     self.bump();
                 }
                 // `end name [mult] kind ...`: the end name precedes the kind word.
-                Tok::Ident(w) if el.prefixes.iter().any(|p| p == "end") && !self.is_kind_word(&w) && self.end_name_follows() => {
+                Tok::Ident(w)
+                    if el.prefixes.iter().any(|p| p == "end")
+                        && !self.is_kind_word(&w)
+                        && self.end_name_follows() =>
+                {
                     el.name = Some(self.ident()?);
                 }
                 _ => break,
@@ -514,7 +766,8 @@ impl Parser {
                 }
                 return self.after_kind(el, &s, parent_kind);
             }
-            if RELATIONSHIPS.contains(&s.as_str()) && el.prefixes.iter().all(|p| p.starts_with('#')) {
+            if RELATIONSHIPS.contains(&s.as_str()) && el.prefixes.iter().all(|p| p.starts_with('#'))
+            {
                 let mut rel = self.relationship(parent_kind)?;
                 rel.prefixes = el.prefixes;
                 rel.refs.splice(0..0, el.refs);
@@ -523,13 +776,23 @@ impl Parser {
         }
 
         // No kind word: an inferred usage such as `a;` in an enum, or `x = 5;`.
-        let expression_allowed = parent_kind.map(|pk| EXPRESSION_BODIES.contains(&pk)).unwrap_or(false);
+        let expression_allowed = parent_kind
+            .map(|pk| EXPRESSION_BODIES.contains(&pk))
+            .unwrap_or(false);
         if matches!(self.peek(), Tok::Ident(_) | Tok::Quoted(_)) {
             let usage_follows = matches!(
                 self.peek_at(1),
-                Tok::Punct(";") | Tok::Punct("=") | Tok::Punct(":=") | Tok::Punct(":") | Tok::Punct(":>")
-                    | Tok::Punct(":>>") | Tok::Punct("::>") | Tok::Punct("[") | Tok::Punct("{")
-            ) || self.is_kw_at(1, "default") || self.is_kw_at(1, "defined");
+                Tok::Punct(";")
+                    | Tok::Punct("=")
+                    | Tok::Punct(":=")
+                    | Tok::Punct(":")
+                    | Tok::Punct(":>")
+                    | Tok::Punct(":>>")
+                    | Tok::Punct("::>")
+                    | Tok::Punct("[")
+                    | Tok::Punct("{")
+            ) || self.is_kw_at(1, "default")
+                || self.is_kw_at(1, "defined");
             if usage_follows || !expression_allowed {
                 return self.after_kind(el, "", parent_kind);
             }
@@ -537,8 +800,14 @@ impl Parser {
 
         // Prefix words alone, such as `objective { ... }` or `return : Real;`,
         // and a shorthand redefinition such as `:>> mass = 10;`.
-        if matches!(self.peek(), Tok::Punct(":>>") | Tok::Punct(":>") | Tok::Punct("::>") | Tok::Punct("="))
-            || (!el.prefixes.is_empty() && matches!(self.peek(), Tok::Punct("{") | Tok::Punct(";") | Tok::Punct(":") | Tok::Punct("=")))
+        if matches!(
+            self.peek(),
+            Tok::Punct(":>>") | Tok::Punct(":>") | Tok::Punct("::>") | Tok::Punct("=")
+        ) || (!el.prefixes.is_empty()
+            && matches!(
+                self.peek(),
+                Tok::Punct("{") | Tok::Punct(";") | Tok::Punct(":") | Tok::Punct("=")
+            ))
         {
             return self.after_kind(el, "", parent_kind);
         }
@@ -550,11 +819,18 @@ impl Parser {
     }
 
     fn is_kind_word(&self, w: &str) -> bool {
-        USAGE_KINDS.contains(&w) || DEF_KINDS.contains(&w) || KERML_CLASSIFIERS.contains(&w) || KERML_FEATURES.contains(&w)
+        USAGE_KINDS.contains(&w)
+            || DEF_KINDS.contains(&w)
+            || KERML_CLASSIFIERS.contains(&w)
+            || KERML_FEATURES.contains(&w)
     }
 
     /// A KerML classifier: the kind is set, no `def` keyword follows.
-    fn after_kind_classifier(&mut self, el: Element, parent_kind: Option<&str>) -> PResult<Element> {
+    fn after_kind_classifier(
+        &mut self,
+        el: Element,
+        parent_kind: Option<&str>,
+    ) -> PResult<Element> {
         let kind = match &el.kind {
             Kind::Definition(k) => k.clone(),
             _ => String::new(),
@@ -580,7 +856,10 @@ impl Parser {
             }
         }
         match self.peek_at(n) {
-            Tok::Ident(w) => self.is_kind_word(w) || (PREFIXES.contains(&w.as_str()) && !RELATIONSHIPS.contains(&w.as_str())),
+            Tok::Ident(w) => {
+                self.is_kind_word(w)
+                    || (PREFIXES.contains(&w.as_str()) && !RELATIONSHIPS.contains(&w.as_str()))
+            }
             _ => false,
         }
     }
@@ -598,13 +877,28 @@ impl Parser {
     }
 
     /// The part of a definition or usage after its kind word.
-    fn after_kind(&mut self, el: Element, kind: &str, parent_kind: Option<&str>) -> PResult<Element> {
+    fn after_kind(
+        &mut self,
+        el: Element,
+        kind: &str,
+        parent_kind: Option<&str>,
+    ) -> PResult<Element> {
         let is_def = self.eat_kw("def");
         self.after_kind_inner(el, kind, is_def, parent_kind)
     }
 
-    fn after_kind_inner(&mut self, mut el: Element, kind: &str, is_def: bool, parent_kind: Option<&str>) -> PResult<Element> {
-        el.kind = if is_def { Kind::Definition(kind.to_string()) } else { Kind::Usage(kind.to_string()) };
+    fn after_kind_inner(
+        &mut self,
+        mut el: Element,
+        kind: &str,
+        is_def: bool,
+        parent_kind: Option<&str>,
+    ) -> PResult<Element> {
+        el.kind = if is_def {
+            Kind::Definition(kind.to_string())
+        } else {
+            Kind::Usage(kind.to_string())
+        };
 
         if kind == "succession" && self.eat_kw("flow") {
             el.kind = Kind::Usage("succession flow".into());
@@ -624,7 +918,10 @@ impl Parser {
                 if matches!(self.peek_at(1), Tok::Punct(".")) {
                     // `flow a.b to c.d`: a feature chain, not a name.
                     let name = self.qname()?;
-                    el.refs.push(Reference { role: RefRole::Target, name });
+                    el.refs.push(Reference {
+                        role: RefRole::Target,
+                        name,
+                    });
                     while self.eat_punct(".") {
                         self.ident()?;
                     }
@@ -638,7 +935,6 @@ impl Parser {
         } else if self.is_punct("<") {
             el.name = Some(self.name_with_short()?);
         }
-
 
         self.relations(&mut el, is_def)?;
 
@@ -702,7 +998,11 @@ impl Parser {
             } else if self.eat_punct(":>>") {
                 self.qname_list(RefRole::Redefinition, el)?;
             } else if self.eat_punct(":>") {
-                let role = if is_def { RefRole::Specialization } else { RefRole::Subsetting };
+                let role = if is_def {
+                    RefRole::Specialization
+                } else {
+                    RefRole::Subsetting
+                };
                 self.qname_list(role, el)?;
             } else if self.eat_punct("::>") {
                 self.qname_list(RefRole::Subsetting, el)?;
@@ -720,7 +1020,12 @@ impl Parser {
                 self.qname_list(RefRole::Subsetting, el)?;
             } else if self.eat_kw("subtype") || self.eat_kw("subclassifier") {
                 self.qname_list(RefRole::Specialization, el)?;
-            } else if self.eat_kw("unions") || self.eat_kw("intersects") || self.eat_kw("differences") || self.eat_kw("chains") || self.eat_kw("conjugates") {
+            } else if self.eat_kw("unions")
+                || self.eat_kw("intersects")
+                || self.eat_kw("differences")
+                || self.eat_kw("chains")
+                || self.eat_kw("conjugates")
+            {
                 self.qname_list(RefRole::Target, el)?;
             } else if (self.is_kw("disjoint") && self.is_kw_at(1, "from"))
                 || (self.is_kw("inverse") && self.is_kw_at(1, "of"))
@@ -746,10 +1051,33 @@ impl Parser {
     fn is_relation_word(&self, s: &str) -> bool {
         matches!(
             s,
-            "defined" | "typed" | "specializes" | "subsets" | "redefines" | "references" | "connect"
-                | "to" | "from" | "of" | "by" | "first" | "then" | "ordered" | "nonunique"
-                | "default" | "about" | "subtype" | "subclassifier" | "unions" | "intersects"
-                | "differences" | "chains" | "conjugates" | "disjoint" | "inverse" | "featured"
+            "defined"
+                | "typed"
+                | "specializes"
+                | "subsets"
+                | "redefines"
+                | "references"
+                | "connect"
+                | "to"
+                | "from"
+                | "of"
+                | "by"
+                | "first"
+                | "then"
+                | "ordered"
+                | "nonunique"
+                | "default"
+                | "about"
+                | "subtype"
+                | "subclassifier"
+                | "unions"
+                | "intersects"
+                | "differences"
+                | "chains"
+                | "conjugates"
+                | "disjoint"
+                | "inverse"
+                | "featured"
         )
     }
 
@@ -758,7 +1086,9 @@ impl Parser {
     fn tail(&mut self, el: &mut Element) -> PResult<()> {
         match self.peek() {
             Tok::Punct(";") | Tok::Punct("{") | Tok::Eof => return Ok(()),
-            Tok::Ident(w) if TAIL_WORDS.contains(&w.as_str()) || matches!(w.as_str(), "ordered" | "nonunique") => {}
+            Tok::Ident(w)
+                if TAIL_WORDS.contains(&w.as_str())
+                    || matches!(w.as_str(), "ordered" | "nonunique") => {}
             Tok::Punct("(") | Tok::Punct("=") | Tok::Punct(":=") => {}
             _ => return Err(self.err(format!("unexpected {} after a usage", self.describe()))),
         }
@@ -783,9 +1113,19 @@ impl Parser {
                     depth = depth.saturating_sub(1);
                     self.bump();
                 }
-                Tok::Ident(w) if depth == 0 && !self.is_relation_word(w) && !RELATIONSHIPS.contains(&w.as_str()) && !TAIL_WORDS.contains(&w.as_str()) && !PREFIXES.contains(&w.as_str()) && !self.is_kind_word(w) => {
+                Tok::Ident(w)
+                    if depth == 0
+                        && !self.is_relation_word(w)
+                        && !RELATIONSHIPS.contains(&w.as_str())
+                        && !TAIL_WORDS.contains(&w.as_str())
+                        && !PREFIXES.contains(&w.as_str())
+                        && !self.is_kind_word(w) =>
+                {
                     let name = self.qname()?;
-                    el.refs.push(Reference { role: RefRole::Target, name });
+                    el.refs.push(Reference {
+                        role: RefRole::Target,
+                        name,
+                    });
                     while self.eat_punct(".") {
                         self.ident()?;
                     }
@@ -808,7 +1148,11 @@ impl Parser {
         if self.is_punct("}") {
             return Ok(el);
         }
-        let body_kind = if EXPRESSION_BODIES.contains(&word.as_str()) { Some(word.as_str()) } else { parent_kind };
+        let body_kind = if EXPRESSION_BODIES.contains(&word.as_str()) {
+            Some(word.as_str())
+        } else {
+            parent_kind
+        };
         self.body_or_semicolon(&mut el, body_kind)?;
         Ok(el)
     }
@@ -842,7 +1186,8 @@ impl Parser {
                 prev_arrow_op = false;
                 continue;
             }
-            prev_arrow_op = (matches!(self.peek(), Tok::Ident(_) | Tok::Quoted(_)) && matches!(self.prev(), Some(Tok::Punct("->"))))
+            prev_arrow_op = (matches!(self.peek(), Tok::Ident(_) | Tok::Quoted(_))
+                && matches!(self.prev(), Some(Tok::Punct("->"))))
                 || matches!(self.peek(), Tok::Punct(".") | Tok::Punct(".?"));
             match self.peek() {
                 Tok::Eof => return Err(self.err("unexpected end of file in an expression".into())),
@@ -900,7 +1245,10 @@ impl Parser {
         } else if self.eat_punct(";") {
             Ok(())
         } else {
-            Err(self.err(format!("expected \";\" or \"{{\", found {}", self.describe())))
+            Err(self.err(format!(
+                "expected \";\" or \"{{\", found {}",
+                self.describe()
+            )))
         }
     }
 

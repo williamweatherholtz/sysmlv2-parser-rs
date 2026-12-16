@@ -5,8 +5,8 @@
 //! which hold content without definitions, and which files are append-only.
 
 use crate::ast::{Element, Kind, Model};
-use crate::resolve;
 use crate::parser::parse_file;
+use crate::resolve;
 use std::collections::HashMap;
 use std::path::Path;
 use std::process::Command;
@@ -19,8 +19,8 @@ pub struct Source {
     pub text: String,
 }
 
-pub use crate::policy::Policy;
 use crate::checks;
+pub use crate::policy::Policy;
 
 /// `.sysml` files under `dirs` from the git index (staged content).
 pub fn staged_sources(root: &Path, dirs: &[String]) -> Result<Vec<Source>, String> {
@@ -34,7 +34,10 @@ pub fn staged_sources(root: &Path, dirs: &[String]) -> Result<Vec<Source>, Strin
             continue;
         }
         let text = git(root, &["show", &format!(":{path}")])?;
-        sources.push(Source { path: path.to_string(), text });
+        sources.push(Source {
+            path: path.to_string(),
+            text,
+        });
     }
     Ok(sources)
 }
@@ -61,7 +64,11 @@ fn collect(dir: &Path, root: &Path, out: &mut Vec<Source>) -> Result<(), String>
             collect(&p, root, out)?;
         } else if p.extension().map(|x| x == "sysml").unwrap_or(false) {
             let text = std::fs::read_to_string(&p).map_err(|e| format!("{}: {e}", p.display()))?;
-            let rel = p.strip_prefix(root).unwrap_or(&p).to_string_lossy().replace('\\', "/");
+            let rel = p
+                .strip_prefix(root)
+                .unwrap_or(&p)
+                .to_string_lossy()
+                .replace('\\', "/");
             out.push(Source { path: rel, text });
         }
     }
@@ -70,9 +77,17 @@ fn collect(dir: &Path, root: &Path, out: &mut Vec<Source>) -> Result<(), String>
 
 /// Run git in `root` and return its standard output.
 pub fn git(root: &Path, args: &[&str]) -> Result<String, String> {
-    let out = Command::new("git").args(args).current_dir(root).output().map_err(|e| format!("git: {e}"))?;
+    let out = Command::new("git")
+        .args(args)
+        .current_dir(root)
+        .output()
+        .map_err(|e| format!("git: {e}"))?;
     if !out.status.success() {
-        return Err(format!("git {} failed: {}", args.join(" "), String::from_utf8_lossy(&out.stderr).trim()));
+        return Err(format!(
+            "git {} failed: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
     }
     Ok(String::from_utf8_lossy(&out.stdout).to_string())
 }
@@ -125,13 +140,22 @@ fn check_homes(models: &[Model], policy: &Policy) -> Vec<String> {
                 (Kind::Package, _, true) => {}
                 (Kind::Comment, _, _) => {}
                 (Kind::Package, true, _) => {
-                    faults.push(format!("{}:{}:{}: a library directory holds library packages only", m.path, r.span.line, r.span.col));
+                    faults.push(format!(
+                        "{}:{}:{}: a library directory holds library packages only",
+                        m.path, r.span.line, r.span.col
+                    ));
                 }
                 (Kind::LibraryPackage, _, true) => {
-                    faults.push(format!("{}:{}:{}: a content directory holds no library package", m.path, r.span.line, r.span.col));
+                    faults.push(format!(
+                        "{}:{}:{}: a content directory holds no library package",
+                        m.path, r.span.line, r.span.col
+                    ));
                 }
                 _ => {
-                    faults.push(format!("{}:{}:{}: a top-level element must be a package", m.path, r.span.line, r.span.col));
+                    faults.push(format!(
+                        "{}:{}:{}: a top-level element must be a package",
+                        m.path, r.span.line, r.span.col
+                    ));
                 }
             }
         }
@@ -155,7 +179,10 @@ fn check_root_names(models: &[Model]) -> Vec<String> {
         for r in &m.roots {
             if let Some(n) = &r.name {
                 if let Some(first) = seen.get(n) {
-                    faults.push(format!("{}:{}:{}: root package {n} is already defined in {first}", m.path, r.span.line, r.span.col));
+                    faults.push(format!(
+                        "{}:{}:{}: root package {n} is already defined in {first}",
+                        m.path, r.span.line, r.span.col
+                    ));
                 } else {
                     seen.insert(n.clone(), m.path.clone());
                 }
@@ -177,7 +204,10 @@ pub fn check_append_only(path: &str, diff: &str) -> Vec<String> {
             if rest.trim() == "}" || rest.trim().is_empty() {
                 continue;
             }
-            faults.push(format!("{path}: append-only, a line was removed or changed: {}", rest.trim()));
+            faults.push(format!(
+                "{path}: append-only, a line was removed or changed: {}",
+                rest.trim()
+            ));
         }
     }
     faults

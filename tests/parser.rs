@@ -1,12 +1,24 @@
 //! Parser and gate behaviour on small inputs.
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing, clippy::arithmetic_side_effects, clippy::unreadable_literal, clippy::missing_panics_doc)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
+    clippy::unreadable_literal,
+    clippy::missing_panics_doc
+)]
 
 use sysml::ast::Kind;
 use sysml::gate::{self, Source};
 use sysml::parse_file;
 
 fn fixture(name: &str) -> String {
-    std::fs::read_to_string(format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap()
+    std::fs::read_to_string(format!(
+        "{}/tests/fixtures/{name}",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .unwrap()
 }
 
 #[test]
@@ -15,9 +27,17 @@ fn parses_the_good_fixture() {
     assert_eq!(m.roots.len(), 1);
     let root = &m.roots[0];
     assert_eq!(root.kind, Kind::LibraryPackage);
-    let truck = root.members.iter().find(|e| e.name.as_deref() == Some("Truck")).unwrap();
+    let truck = root
+        .members
+        .iter()
+        .find(|e| e.name.as_deref() == Some("Truck"))
+        .unwrap();
     assert_eq!(truck.kind, Kind::Definition("part".into()));
-    assert!(truck.members.len() >= 14, "members: {}", truck.members.len());
+    assert!(
+        truck.members.len() >= 14,
+        "members: {}",
+        truck.members.len()
+    );
 }
 
 #[test]
@@ -27,7 +47,10 @@ fn reports_a_missing_semicolon_with_its_line() {
 }
 
 fn src(path: &str, text: &str) -> Source {
-    Source { path: path.into(), text: text.into() }
+    Source {
+        path: path.into(),
+        text: text.into(),
+    }
 }
 
 fn policy() -> gate::Policy {
@@ -36,8 +59,14 @@ fn policy() -> gate::Policy {
 
 #[test]
 fn gate_resolves_names_across_files() {
-    let lib = src("library/a.sysml", "library package A { part def P { attribute m : ScalarValues::Real; } }");
-    let model = src("model/b.sysml", "package B { import A::*; part p : P; part q : A::P; }");
+    let lib = src(
+        "library/a.sysml",
+        "library package A { part def P { attribute m : ScalarValues::Real; } }",
+    );
+    let model = src(
+        "model/b.sysml",
+        "package B { import A::*; part p : P; part q : A::P; }",
+    );
     assert!(gate::run(&[lib, model], &policy(), &[]).is_empty());
 }
 
@@ -54,7 +83,9 @@ fn gate_reports_an_unresolved_type() {
 fn gate_refuses_a_definition_under_model() {
     let model = src("model/b.sysml", "package B { part def P; }");
     let faults = gate::run(&[model], &policy(), &[]);
-    assert!(faults.iter().any(|f| f.contains("definition belongs in a library directory")));
+    assert!(faults
+        .iter()
+        .any(|f| f.contains("definition belongs in a library directory")));
 }
 
 #[test]
@@ -66,7 +97,11 @@ fn gate_refuses_a_plain_package_under_library() {
 
 #[test]
 fn subject_is_a_typed_usage() {
-    let m = parse_file("s.sysml", "library package A { requirement def R { subject s : T; } }").unwrap();
+    let m = parse_file(
+        "s.sysml",
+        "library package A { requirement def R { subject s : T; } }",
+    )
+    .unwrap();
     let r = &m.roots[0].members[0];
     let s = &r.members[0];
     assert_eq!(s.kind, Kind::Usage(String::new()));

@@ -21,7 +21,11 @@ pub struct Unresolved {
 
 impl std::fmt::Display for Unresolved {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}:{}:{}: unresolved name {}", self.path, self.span.line, self.span.col, self.name)
+        write!(
+            f,
+            "{}:{}:{}: unresolved name {}",
+            self.path, self.span.line, self.span.col, self.name
+        )
     }
 }
 
@@ -46,7 +50,11 @@ pub struct Resolver {
 impl Resolver {
     /// Build the symbol table of every named element.
     pub fn build(models: &[Model]) -> Resolver {
-        let mut ix = Resolver { scopes: Vec::new(), by_path: HashMap::new(), roots: HashMap::new() };
+        let mut ix = Resolver {
+            scopes: Vec::new(),
+            by_path: HashMap::new(),
+            roots: HashMap::new(),
+        };
         for m in models {
             for r in &m.roots {
                 ix.add(r, None, &[]);
@@ -55,7 +63,12 @@ impl Resolver {
         ix
     }
 
-    fn add(&mut self, el: &Element, parent: Option<usize>, parent_path: &[String]) -> Option<usize> {
+    fn add(
+        &mut self,
+        el: &Element,
+        parent: Option<usize>,
+        parent_path: &[String],
+    ) -> Option<usize> {
         let name = el.name.clone()?;
         let mut path = parent_path.to_vec();
         path.push(name.clone());
@@ -65,8 +78,18 @@ impl Resolver {
             kind: el.kind.clone(),
             members: HashMap::new(),
             imports: Vec::new(),
-            typings: el.refs.iter().filter(|r| r.role == RefRole::Typing).map(|r| r.name.clone()).collect(),
-            specializations: el.refs.iter().filter(|r| r.role == RefRole::Specialization).map(|r| r.name.clone()).collect(),
+            typings: el
+                .refs
+                .iter()
+                .filter(|r| r.role == RefRole::Typing)
+                .map(|r| r.name.clone())
+                .collect(),
+            specializations: el
+                .refs
+                .iter()
+                .filter(|r| r.role == RefRole::Specialization)
+                .map(|r| r.name.clone())
+                .collect(),
             parent,
         });
         self.by_path.insert(path.clone(), id);
@@ -81,7 +104,8 @@ impl Resolver {
             if m.kind == Kind::Import {
                 if let Some(r) = m.refs.first() {
                     if let Some(s) = self.scopes.get_mut(id) {
-                        s.imports.push((r.name.parts.clone(), m.import_scope.clone()));
+                        s.imports
+                            .push((r.name.parts.clone(), m.import_scope.clone()));
                     }
                 }
                 continue;
@@ -106,7 +130,10 @@ impl Resolver {
 
     /// The qualified name of a scope.
     pub fn path_of(&self, id: usize) -> String {
-        self.scopes.get(id).map(|s| s.path.join("::")).unwrap_or_default()
+        self.scopes
+            .get(id)
+            .map(|s| s.path.join("::"))
+            .unwrap_or_default()
     }
 
     /// The kind of a scope.
@@ -119,13 +146,21 @@ impl Resolver {
         let first = name.parts.first()?;
         match from {
             Some(s) => self.lookup_from(s, &name.parts, 0),
-            None => self.roots.get(first).and_then(|&r| self.descend(r, name.parts.get(1..).unwrap_or(&[]))),
+            None => self
+                .roots
+                .get(first)
+                .and_then(|&r| self.descend(r, name.parts.get(1..).unwrap_or(&[]))),
         }
     }
 
     /// Whether a name resolves to a model element or a standard library package.
     pub fn resolves(&self, from: Option<usize>, name: &QName) -> bool {
-        if name.parts.first().map(|p| stdlib::is_standard(p)).unwrap_or(false) {
+        if name
+            .parts
+            .first()
+            .map(|p| stdlib::is_standard(p))
+            .unwrap_or(false)
+        {
             return true;
         }
         self.resolve(from, name).is_some()
@@ -157,9 +192,13 @@ impl Resolver {
         if depth > 32 {
             return false;
         }
-        let Some(s) = self.scopes.get(def) else { return false };
+        let Some(s) = self.scopes.get(def) else {
+            return false;
+        };
         s.specializations.iter().chain(s.typings.iter()).any(|q| {
-            self.resolve(s.parent.or(Some(def)), q).map(|d| d != def && self.specializes_depth(d, target, depth.saturating_add(1))).unwrap_or(false)
+            self.resolve(s.parent.or(Some(def)), q)
+                .map(|d| d != def && self.specializes_depth(d, target, depth.saturating_add(1)))
+                .unwrap_or(false)
         })
     }
 
@@ -246,7 +285,11 @@ impl Resolver {
 
 /// Visit every element of every model with the scope it sits in and its own
 /// scope id, when it has a name.
-pub fn visit<'a>(ix: &Resolver, models: &'a [Model], f: &mut dyn FnMut(&'a Model, &'a Element, Option<usize>, Option<usize>)) {
+pub fn visit<'a>(
+    ix: &Resolver,
+    models: &'a [Model],
+    f: &mut dyn FnMut(&'a Model, &'a Element, Option<usize>, Option<usize>),
+) {
     for m in models {
         for r in &m.roots {
             visit_element(ix, m, r, None, f);
@@ -262,7 +305,10 @@ fn visit_element<'a>(
     f: &mut dyn FnMut(&'a Model, &'a Element, Option<usize>, Option<usize>),
 ) {
     let own = el.name.as_ref().and_then(|n| {
-        let mut path = scope.and_then(|s| ix.scopes.get(s)).map(|s| s.path.clone()).unwrap_or_default();
+        let mut path = scope
+            .and_then(|s| ix.scopes.get(s))
+            .map(|s| s.path.clone())
+            .unwrap_or_default();
         path.push(n.clone());
         ix.id_of(&path)
     });
@@ -280,11 +326,18 @@ pub fn check(models: &[Model]) -> Vec<Unresolved> {
     visit(&ix, models, &mut |m, el, scope, own| {
         let from = scope.or(own);
         for r in &el.refs {
-            if !matches!(r.role, RefRole::Typing | RefRole::Specialization | RefRole::Import) {
+            if !matches!(
+                r.role,
+                RefRole::Typing | RefRole::Specialization | RefRole::Import
+            ) {
                 continue;
             }
             if !ix.resolves(from, &r.name) {
-                out.push(Unresolved { path: m.path.clone(), span: r.name.span, name: r.name.text() });
+                out.push(Unresolved {
+                    path: m.path.clone(),
+                    span: r.name.span,
+                    name: r.name.text(),
+                });
             }
         }
     });

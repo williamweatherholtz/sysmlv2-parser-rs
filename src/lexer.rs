@@ -59,7 +59,11 @@ struct Cursor<'a> {
 
 impl Cursor<'_> {
     fn at(&self, n: usize) -> Option<char> {
-        self.pos.i.checked_add(n).and_then(|i| self.chars.get(i)).copied()
+        self.pos
+            .i
+            .checked_add(n)
+            .and_then(|i| self.chars.get(i))
+            .copied()
     }
 
     fn here(&self) -> Option<char> {
@@ -67,7 +71,10 @@ impl Cursor<'_> {
     }
 
     fn span(&self) -> Span {
-        Span { line: self.pos.line, col: self.pos.col }
+        Span {
+            line: self.pos.line,
+            col: self.pos.col,
+        }
     }
 
     /// Consume the current character. Does nothing at the end.
@@ -118,7 +125,10 @@ impl Cursor<'_> {
 pub fn lex(src: &str) -> Result<Vec<Token>, LexError> {
     let chars: Vec<char> = src.chars().collect();
     let mut out = Vec::new();
-    let mut cur = Cursor { chars: &chars, pos: TextPos::start() };
+    let mut cur = Cursor {
+        chars: &chars,
+        pos: TextPos::start(),
+    };
 
     while let Some(c) = cur.here() {
         let span = cur.span();
@@ -132,7 +142,10 @@ pub fn lex(src: &str) -> Result<Vec<Token>, LexError> {
         if cur.starts_with("//*") {
             cur.advance_n(3);
             if cur.skip_through("*/").is_none() {
-                return Err(LexError { span, message: "multiline note is not closed".into() });
+                return Err(LexError {
+                    span,
+                    message: "multiline note is not closed".into(),
+                });
             }
             continue;
         }
@@ -146,10 +159,20 @@ pub fn lex(src: &str) -> Result<Vec<Token>, LexError> {
             let start = cur.pos.i;
             cur.advance_n(2);
             if cur.skip_through("*/").is_none() {
-                return Err(LexError { span, message: "block comment is not closed".into() });
+                return Err(LexError {
+                    span,
+                    message: "block comment is not closed".into(),
+                });
             }
-            let text: String = chars.get(start..cur.pos.i).unwrap_or_default().iter().collect();
-            out.push(Token { tok: Tok::Block(text), span });
+            let text: String = chars
+                .get(start..cur.pos.i)
+                .unwrap_or_default()
+                .iter()
+                .collect();
+            out.push(Token {
+                tok: Tok::Block(text),
+                span,
+            });
             continue;
         }
 
@@ -158,7 +181,10 @@ pub fn lex(src: &str) -> Result<Vec<Token>, LexError> {
             let mut s = String::new();
             loop {
                 let Some(d) = cur.here() else {
-                    return Err(LexError { span, message: "string is not closed".into() });
+                    return Err(LexError {
+                        span,
+                        message: "string is not closed".into(),
+                    });
                 };
                 if d == '\\' {
                     if let Some(e) = cur.at(1) {
@@ -174,7 +200,10 @@ pub fn lex(src: &str) -> Result<Vec<Token>, LexError> {
                 }
                 s.push(d);
             }
-            out.push(Token { tok: Tok::Str(s), span });
+            out.push(Token {
+                tok: Tok::Str(s),
+                span,
+            });
             continue;
         }
 
@@ -183,10 +212,16 @@ pub fn lex(src: &str) -> Result<Vec<Token>, LexError> {
             let mut s = String::new();
             loop {
                 let Some(d) = cur.here() else {
-                    return Err(LexError { span, message: "quoted name is not closed".into() });
+                    return Err(LexError {
+                        span,
+                        message: "quoted name is not closed".into(),
+                    });
                 };
                 if d == '\n' {
-                    return Err(LexError { span, message: "quoted name is not closed".into() });
+                    return Err(LexError {
+                        span,
+                        message: "quoted name is not closed".into(),
+                    });
                 }
                 cur.advance();
                 if d == '\'' {
@@ -194,13 +229,19 @@ pub fn lex(src: &str) -> Result<Vec<Token>, LexError> {
                 }
                 s.push(d);
             }
-            out.push(Token { tok: Tok::Quoted(s), span });
+            out.push(Token {
+                tok: Tok::Quoted(s),
+                span,
+            });
             continue;
         }
 
         if c.is_alphabetic() || c == '_' {
             let s = cur.take_while(|c| c.is_alphanumeric() || c == '_');
-            out.push(Token { tok: Tok::Ident(s), span });
+            out.push(Token {
+                tok: Tok::Ident(s),
+                span,
+            });
             continue;
         }
 
@@ -212,20 +253,32 @@ pub fn lex(src: &str) -> Result<Vec<Token>, LexError> {
                 s.push('.');
                 s.push_str(&cur.take_while(|c| c.is_ascii_digit()));
             }
-            out.push(Token { tok: Tok::Number(s), span });
+            out.push(Token {
+                tok: Tok::Number(s),
+                span,
+            });
             continue;
         }
 
         match PUNCT.iter().find(|p| cur.starts_with(p)) {
             Some(p) => {
                 cur.advance_n(p.chars().count());
-                out.push(Token { tok: Tok::Punct(p), span });
+                out.push(Token {
+                    tok: Tok::Punct(p),
+                    span,
+                });
             }
             None => {
-                return Err(LexError { span, message: format!("unexpected character {c:?}") });
+                return Err(LexError {
+                    span,
+                    message: format!("unexpected character {c:?}"),
+                });
             }
         }
     }
-    out.push(Token { tok: Tok::Eof, span: cur.span() });
+    out.push(Token {
+        tok: Tok::Eof,
+        span: cur.span(),
+    });
     Ok(out)
 }

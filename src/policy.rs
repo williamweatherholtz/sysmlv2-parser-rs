@@ -60,7 +60,11 @@ pub struct LibraryRules {
 
 impl Default for LibraryRules {
     fn default() -> Self {
-        LibraryRules { metadata: false, metadata_exceptions: vec![], connections_approved: true }
+        LibraryRules {
+            metadata: false,
+            metadata_exceptions: vec![],
+            connections_approved: true,
+        }
     }
 }
 
@@ -96,7 +100,10 @@ pub struct ConnectionRules {
 
 impl Default for ConnectionRules {
     fn default() -> Self {
-        ConnectionRules { untyped: false, typed_by_approved: true }
+        ConnectionRules {
+            untyped: false,
+            typed_by_approved: true,
+        }
     }
 }
 

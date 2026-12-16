@@ -20,10 +20,17 @@ Three layers, each with its own evidence:
 
 The parser is not proved against the SysML v2 grammar. The verified kernel is small on purpose: the proof covers the scanning primitives the parser's bounds and termination rest on, not the grammar.
 
-## Use
+## Install
+
+Download the binary for your platform from the [releases page](https://github.com/williamweatherholtz/sysmlv2-parser-rs/releases) and put `sysml` on your PATH. `SHA256SUMS` beside the assets checks the download. Or build from source:
 
 ```
 cargo install --path .
+```
+
+## Use
+
+```
 sysml parse model/decisions.sysml
 sysml check                      # reads sysml.policy.toml at the repository root
 sysml check --staged             # reads the git index, for a pre-commit hook
@@ -61,6 +68,10 @@ to = "Governance::Decision"
 ```
 
 Every list is an allow-list. An empty list permits everything of its sort. A connection end must be typed by the named definition or one that specializes it. `*` accepts any end.
+
+## Release
+
+Bump `version` in `Cargo.toml`, add a `## x.y.z` section to `CHANGELOG.md`, commit, then push a tag `vx.y.z`. The release workflow runs every check, refuses a tag that disagrees with the crate version, builds Linux, Windows and macOS binaries, and publishes them with checksums and the changelog section as notes.
 
 ## Develop
 

@@ -1,4 +1,12 @@
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing, clippy::arithmetic_side_effects, clippy::unreadable_literal, clippy::missing_panics_doc)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
+    clippy::unreadable_literal,
+    clippy::missing_panics_doc
+)]
 
 //! Every file of the official SysML v2 release corpus parses. Run
 //! `scripts/corpus.sh` first, or point `SYSML_CORPUS` at a checkout.
@@ -12,11 +20,15 @@ fn corpus_dir() -> PathBuf {
     if let Ok(d) = std::env::var("SYSML_CORPUS") {
         return PathBuf::from(d);
     }
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("target").join("corpus")
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("target")
+        .join("corpus")
 }
 
 fn collect(dir: &Path, ext: &str, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
     for e in entries.flatten() {
         let p = e.path();
         if p.is_dir() {
@@ -40,16 +52,30 @@ fn parse_all(ext: &str, expected: usize) {
     let mut files = Vec::new();
     collect(&dir, ext, &mut files);
     files.sort();
-    assert_eq!(files.len(), expected, "{ext} file count changed, update the pinned commit and the count");
+    assert_eq!(
+        files.len(),
+        expected,
+        "{ext} file count changed, update the pinned commit and the count"
+    );
     let mut failures = Vec::new();
     for f in &files {
         let text = std::fs::read_to_string(f).unwrap_or_default();
-        let rel = f.strip_prefix(&dir).unwrap_or(f).to_string_lossy().replace('\\', "/");
+        let rel = f
+            .strip_prefix(&dir)
+            .unwrap_or(f)
+            .to_string_lossy()
+            .replace('\\', "/");
         if let Err(e) = sysml::parse_file(&rel, &text) {
             failures.push(format!("{rel}:{e}"));
         }
     }
-    assert!(failures.is_empty(), "{} of {} {ext} files failed:\n{}", failures.len(), files.len(), failures.join("\n"));
+    assert!(
+        failures.is_empty(),
+        "{} of {} {ext} files failed:\n{}",
+        failures.len(),
+        files.len(),
+        failures.join("\n")
+    );
 }
 
 #[test]

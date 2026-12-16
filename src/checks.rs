@@ -6,7 +6,8 @@ use crate::policy::Policy;
 use crate::resolve::{visit, Resolver};
 
 fn under(path: &str, dirs: &[String]) -> bool {
-    dirs.iter().any(|d| path.starts_with(&format!("{}/", d.trim_end_matches('/'))))
+    dirs.iter()
+        .any(|d| path.starts_with(&format!("{}/", d.trim_end_matches('/'))))
 }
 
 fn at(m: &Model, el: &Element, msg: String) -> String {
@@ -30,15 +31,32 @@ pub fn run(models: &[Model], policy: &Policy) -> Vec<String> {
     faults
 }
 
-fn metadata_allowed(ix: &Resolver, scope: Option<usize>, el: &Element, exceptions: &[String]) -> bool {
-    el.refs.iter().filter(|r| r.role == RefRole::Typing).all(|r| {
-        let written = r.name.text();
-        let resolved = ix.resolve(scope, &r.name).map(|id| ix.path_of(id));
-        exceptions.iter().any(|e| *e == written || Some(e) == resolved.as_ref())
-    })
+fn metadata_allowed(
+    ix: &Resolver,
+    scope: Option<usize>,
+    el: &Element,
+    exceptions: &[String],
+) -> bool {
+    el.refs
+        .iter()
+        .filter(|r| r.role == RefRole::Typing)
+        .all(|r| {
+            let written = r.name.text();
+            let resolved = ix.resolve(scope, &r.name).map(|id| ix.path_of(id));
+            exceptions
+                .iter()
+                .any(|e| *e == written || Some(e) == resolved.as_ref())
+        })
 }
 
-fn check_library_element(ix: &Resolver, policy: &Policy, m: &Model, el: &Element, own: Option<usize>, faults: &mut Vec<String>) {
+fn check_library_element(
+    ix: &Resolver,
+    policy: &Policy,
+    m: &Model,
+    el: &Element,
+    own: Option<usize>,
+    faults: &mut Vec<String>,
+) {
     let path = own.map(|id| ix.path_of(id)).unwrap_or_default();
     match &el.kind {
         Kind::Definition(k) if k == "metadata" && !policy.library.metadata => {
@@ -51,7 +69,13 @@ fn check_library_element(ix: &Resolver, policy: &Policy, m: &Model, el: &Element
                 && matches!(k.as_str(), "connection" | "interface" | "allocation")
                 && policy.approved(&path).is_none() =>
         {
-            faults.push(at(m, el, format!("{k} definition {path} is not an approved connection, add it to the policy")));
+            faults.push(at(
+                m,
+                el,
+                format!(
+                    "{k} definition {path} is not an approved connection, add it to the policy"
+                ),
+            ));
         }
         _ => {}
     }
@@ -70,11 +94,26 @@ fn check_content_element(
     match &el.kind {
         Kind::Usage(k) => {
             if !c.usages.is_empty() && !c.usages.contains(k) {
-                let shown = if k.is_empty() { "an inferred usage" } else { k.as_str() };
-                faults.push(at(m, el, format!("{shown} is not an allowed usage kind in content")));
+                let shown = if k.is_empty() {
+                    "an inferred usage"
+                } else {
+                    k.as_str()
+                };
+                faults.push(at(
+                    m,
+                    el,
+                    format!("{shown} is not an allowed usage kind in content"),
+                ));
             }
-            if k == "metadata" && !c.metadata && !metadata_allowed(ix, scope, el, &c.metadata_exceptions) {
-                faults.push(at(m, el, "metadata is not allowed in content, the policy names the exceptions".into()));
+            if k == "metadata"
+                && !c.metadata
+                && !metadata_allowed(ix, scope, el, &c.metadata_exceptions)
+            {
+                faults.push(at(
+                    m,
+                    el,
+                    "metadata is not allowed in content, the policy names the exceptions".into(),
+                ));
             }
             if matches!(k.as_str(), "connection" | "interface" | "allocation") {
                 check_connection(ix, policy, m, el, scope, own, faults);
@@ -84,58 +123,123 @@ fn check_content_element(
             if k == "connect" && !policy.connections.untyped {
                 faults.push(at(m, el, "an untyped connect is not allowed, use a connection typed by an approved connection".into()));
             } else if !c.statements.is_empty() && k != "expression" && !c.statements.contains(k) {
-                faults.push(at(m, el, format!("{k} is not an allowed statement in content")));
+                faults.push(at(
+                    m,
+                    el,
+                    format!("{k} is not an allowed statement in content"),
+                ));
             }
         }
         _ => {}
     }
     if !c.metadata && el.prefixes.iter().any(|p| p.starts_with('#')) {
-        let meta: Vec<_> = el.refs.iter().filter(|r| r.role == RefRole::Typing).take(el.prefixes.iter().filter(|p| p.starts_with('#')).count()).collect();
+        let meta: Vec<_> = el
+            .refs
+            .iter()
+            .filter(|r| r.role == RefRole::Typing)
+            .take(el.prefixes.iter().filter(|p| p.starts_with('#')).count())
+            .collect();
         let ok = meta.iter().all(|r| {
             let written = r.name.text();
             let resolved = ix.resolve(scope, &r.name).map(|id| ix.path_of(id));
-            c.metadata_exceptions.iter().any(|e| *e == written || Some(e) == resolved.as_ref())
+            c.metadata_exceptions
+                .iter()
+                .any(|e| *e == written || Some(e) == resolved.as_ref())
         });
         if !ok {
-            faults.push(at(m, el, "a metadata prefix is not allowed in content, the policy names the exceptions".into()));
+            faults.push(at(
+                m,
+                el,
+                "a metadata prefix is not allowed in content, the policy names the exceptions"
+                    .into(),
+            ));
         }
     }
 }
 
-fn check_connection(ix: &Resolver, policy: &Policy, m: &Model, el: &Element, scope: Option<usize>, own: Option<usize>, faults: &mut Vec<String>) {
+fn check_connection(
+    ix: &Resolver,
+    policy: &Policy,
+    m: &Model,
+    el: &Element,
+    scope: Option<usize>,
+    own: Option<usize>,
+    faults: &mut Vec<String>,
+) {
     let typing = el.refs.iter().find(|r| r.role == RefRole::Typing);
     let Some(t) = typing else {
         if !policy.connections.untyped {
-            faults.push(at(m, el, "a connection without a type is not allowed".into()));
+            faults.push(at(
+                m,
+                el,
+                "a connection without a type is not allowed".into(),
+            ));
         }
         return;
     };
     if !policy.connections.typed_by_approved {
         return;
     }
-    let Some(def) = ix.resolve(scope, &t.name) else { return };
-    let approved = policy.approved.iter().find(|a| ix.id_of(&a.def.split("::").map(str::to_string).collect::<Vec<_>>()).map(|id| ix.specializes(def, id)).unwrap_or(false));
-    let Some(approved) = approved else {
-        faults.push(at(m, el, format!("connection type {} is not an approved connection", t.name.text())));
+    let Some(def) = ix.resolve(scope, &t.name) else {
         return;
     };
-    let ends: Vec<_> = el.refs.iter().filter(|r| r.role == RefRole::Target).take(2).collect();
+    let approved = policy.approved.iter().find(|a| {
+        ix.id_of(&a.def.split("::").map(str::to_string).collect::<Vec<_>>())
+            .map(|id| ix.specializes(def, id))
+            .unwrap_or(false)
+    });
+    let Some(approved) = approved else {
+        faults.push(at(
+            m,
+            el,
+            format!(
+                "connection type {} is not an approved connection",
+                t.name.text()
+            ),
+        ));
+        return;
+    };
+    let ends: Vec<_> = el
+        .refs
+        .iter()
+        .filter(|r| r.role == RefRole::Target)
+        .take(2)
+        .collect();
     for (end, want) in ends.iter().zip([&approved.from, &approved.to]) {
         if want == "*" {
             continue;
         }
-        let Some(want_id) = ix.id_of(&want.split("::").map(str::to_string).collect::<Vec<_>>()) else {
-            faults.push(at(m, el, format!("the policy names {want}, which is not in the model")));
+        let Some(want_id) = ix.id_of(&want.split("::").map(str::to_string).collect::<Vec<_>>())
+        else {
+            faults.push(at(
+                m,
+                el,
+                format!("the policy names {want}, which is not in the model"),
+            ));
             continue;
         };
-        let feature = ix.feature(own.or(scope), &end.name).or_else(|| ix.feature(scope, &end.name));
+        let feature = ix
+            .feature(own.or(scope), &end.name)
+            .or_else(|| ix.feature(scope, &end.name));
         let Some(f) = feature else {
-            faults.push(at(m, el, format!("connection end {} names nothing", end.name.text())));
+            faults.push(at(
+                m,
+                el,
+                format!("connection end {} names nothing", end.name.text()),
+            ));
             continue;
         };
-        let typed_ok = ix.type_of(f).map(|ty| ix.specializes(ty, want_id)).unwrap_or(false) || ix.specializes(f, want_id);
+        let typed_ok = ix
+            .type_of(f)
+            .map(|ty| ix.specializes(ty, want_id))
+            .unwrap_or(false)
+            || ix.specializes(f, want_id);
         if !typed_ok {
-            faults.push(at(m, el, format!("connection end {} is not a {want}", end.name.text())));
+            faults.push(at(
+                m,
+                el,
+                format!("connection end {} is not a {want}", end.name.text()),
+            ));
         }
     }
 }
