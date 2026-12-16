@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.0
+
+- Expression parser: the KerML expression grammar by precedence climbing, in one pass. Operators, literals with units, feature chains, invocations, collection operations with bodies, conditionals, `new`, indexing, sequences.
+- Every name inside an expression resolves: features in scope, parameters and locals of an enclosing body, standard library elements.
+- The standard library is embedded. The packages a model names load from the binary, so `ScalarValues::Real` resolves for real and `ScalarValues::Nope` is a fault.
+- `scanml resolve <file or dir>...` prints every name that resolves to nothing.
+- Policy `[expressions]`: `names`, `operators`, `functions`, `max_depth`.
+- The corpus test resolves every reference of the release corpus, unit by unit, with zero unresolved names.
+- Performance harness under `perf/`.
+- CI tests on Linux and Windows. The release builds macOS without a test run, and a macOS runner that never starts does not hold the release.
+
 ## 0.1.0
 
 First release.

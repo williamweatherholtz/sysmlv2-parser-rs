@@ -2,7 +2,7 @@
 
 Parse, resolve and gate SysML v2 models kept as text in git.
 
-`scanml` reads `.sysml` and `.kerml` files, resolves every name across them, and refuses a commit that breaks the rules a repository declares in `scanml.toml`. It parses every file of the official SysML v2 release corpus. Its scanning kernel is proved with Verus.
+`scanml` reads `.sysml` and `.kerml` files, resolves every name across them and inside their expressions, and refuses a commit that breaks the rules a repository declares in `scanml.toml`. It parses every file of the official SysML v2 release corpus and resolves every reference in it. The standard library is embedded, so `ScalarValues::Real` or `SI::mm` resolves with no download. Its scanning kernel is proved with Verus.
 
 ## Install
 
@@ -16,6 +16,7 @@ cargo install --path .
 
 ```sh
 scanml parse model/vehicle.sysml      # print the element tree of one file
+scanml resolve model/                 # print every name that resolves to nothing
 scanml check                          # check the repository under scanml.toml
 scanml check --staged                 # check the git index, for a pre-commit hook
 scanml version
@@ -34,17 +35,18 @@ Faults print as `path:line:col: message`. The exit code is 1 on a fault, 2 on a 
 
 Always:
 
-- Every file parses.
-- Every typing, specialization and import reference names an element of the model or a standard library package.
+- Every file parses, expressions included. A value, a constraint body, a guard or a loop bound is parsed by the KerML expression grammar: every operator at its precedence, literals with units, feature chains, invocations, `->` collection operations with their bodies, conditionals, `new`, indexing and sequences.
+- Every typing, specialization and import reference names an element of the model or of the standard library. The library packages a model names are loaded from the embedded copy.
 - Every end of a connection, interface, allocation, binding, flow or succession names a feature. A path such as `car.engine.port` resolves segment by segment through owned members, the element's type, and what that type specializes.
+- Every name inside an expression names a feature in scope, a parameter or local of an enclosing body, or a standard library element. `[expressions] names = false` turns this off.
 - Two root packages never share a name.
 
 Under the policy file, see below.
 
 Never:
 
-- Expression text. A value or a constraint body is consumed as a balanced token run.
 - Redefinition and subsetting references. When the parent is in scope the reference is right by construction. When it is not, no check can say more.
+- Types of expressions. A `Real` added to a `String` is a fault for a type checker, which this is not.
 
 ## Policy: `scanml.toml`
 
@@ -92,6 +94,17 @@ One table per approved edge.
 | `from` | `"*"` | The definition the first end must be typed by, or one it specializes. `*` accepts any. |
 | `to` | `"*"` | Same for the second end. |
 
+### `[expressions]`
+
+What content may put in a value, a constraint, a guard or a bound.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `names` | `true` | Every name inside an expression must resolve. |
+| `operators` | `[]` | Operators content may use, spelled as written: `+`, `-`, `*`, `/`, `**`, `%`, `..`, `==`, `!=`, `===`, `<`, `<=`, `>`, `>=`, `and`, `or`, `xor`, `not`, `implies`, `??`, `istype`, `hastype`, `@`, `as`, `meta`. Also the forms: `if` for a conditional, `->` for a collection operation, `.{` and `.?{` for collect and select, `#` for indexing, `[` for a bracket or unit, `new`, `all`, and `{` for a body expression. Empty allows every operator. |
+| `functions` | `[]` | Functions content may invoke, by written or qualified name, in `f(x)` and `x->f`. Empty allows every function. |
+| `max_depth` | `0` | The deepest expression tree allowed. A leaf is depth 1, `a + b` is 2. `0` allows any depth. |
+
 ### Worked example
 
 Library:
@@ -114,8 +127,13 @@ content = ["model"]
 append_only = ["model/decisions.sysml"]
 
 [content]
-usages = ["occurrence", "part", "connection"]
+usages = ["occurrence", "part", "attribute", "connection"]
 statements = []
+
+[expressions]
+operators = ["+", "-", "*", "/", "<", "<=", ">", ">=", "==", "and", "or", "not", "["]
+functions = []
+max_depth = 6
 
 [[connection]]
 type = "Governance::Supersedes"
@@ -137,6 +155,7 @@ package Decisions {
     part why : Rationale;
     connection s : Supersedes connect d2 to d1;
     connection j : Justifies connect why to d2;
+    attribute margin : ScalarValues::Real = 2.5 * 10.0[SI::mm];
 }
 ```
 
@@ -151,6 +170,7 @@ package Decisions {
     connection s : Supersedes connect a to d1;   // end a is not a Governance::Decision
     @Approval;                         // metadata, no exception listed
     action go;                         // "action" is not in content.usages
+    attribute m : ScalarValues::Real = 2.0 ** width;   // "**" is not in expressions.operators, width names nothing
 }
 ```
 
@@ -161,25 +181,31 @@ package Decisions {
 | Verified kernel, `verified/` | The bracket matcher returns the first index where nesting depth returns to zero, and always stops. The token cursor never passes the last token. The text position advances one character and keeps line and column consistent. | Verus proves every `ensures`: `cargo verus verify -p scanml-verified`. CI runs it. |
 | Parser | No panic and no infinite loop on any input. | Clippy denies indexing, slicing, unchecked arithmetic, `unwrap`, `expect` and `panic`. A progress guard refuses a body member that consumes no token. `tests/robustness.rs` runs random bytes, token soups, mutated models and deep nesting. |
 | Grammar | Accepts the language. | `tests/corpus.rs` parses every file of the release corpus at commit `15e8a465`: 310 `.sysml`, 94 `.kerml`. |
+| Resolver | Finds every declared element the corpus names. | `tests/corpus.rs` resolves every typing, specialization, import, connector end and expression name of the corpus: the library alone, each example folder with the library, and the training and validation sets each as one project with the library. Zero unresolved names. |
 
 The grammar itself is not proved. The verified kernel covers the scanning primitives the parser's bounds and termination rest on.
+
+## Performance
+
+`perf/` holds the harness and its records: `perf/bench.py` measures `scanml parse` per file and over a whole corpus, and writes a record with the parser commit, the binary hash, the machine, the corpus manifest and the peak memory of every run. `perf/README.md` says how to run it and how to compare two records. On a laptop, the whole release corpus, 404 files and 1.7 MiB, parses in about 0.3 s, and process start is about 25 ms. A single file is parsed in one pass with no backtracking, and memory stays near eight times the input size.
 
 ## Develop
 
 ```sh
 sh scripts/corpus.sh                   # fetch the corpus into target/corpus
+sh scripts/stdlib.sh                   # vendor the corpus library into stdlib/ and regenerate src/stdlib_files.rs
 cargo fmt --all --check
 cargo clippy --all-targets             # the deny set is in Cargo.toml [lints]
 cargo test --release
 cargo verus verify -p scanml-verified  # needs the Verus release on PATH and rust 1.100.1
 ```
 
-CI runs all five on Linux, Windows and macOS.
+CI runs the lint, the tests on Linux and Windows, and the Verus proof.
 
 ## Release
 
-Bump `version` in `Cargo.toml`, add a `## x.y.z` section to `CHANGELOG.md`, commit, push a tag `vx.y.z`. The release workflow runs every check, refuses a tag that disagrees with the crate version, builds Linux, Windows and macOS binaries, and publishes them with `SHA256SUMS` and the changelog section as notes.
+Bump `version` in `Cargo.toml`, add a `## x.y.z` section to `CHANGELOG.md`, commit, push a tag `vx.y.z`. The release workflow runs every check, refuses a tag that disagrees with the crate version, builds Linux, Windows and macOS binaries, and publishes them with `SHA256SUMS` and the changelog section as notes. A macOS runner that never starts does not hold the release.
 
 ## License
 
-MIT.
+MIT. The embedded standard library under `stdlib/` is the SysML v2 release library, under the Eclipse Public License 2.0, see `stdlib/LICENSE`.

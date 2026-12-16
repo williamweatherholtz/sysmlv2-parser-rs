@@ -5,8 +5,10 @@
 //! another.
 
 use crate::ast::{Element, Kind, Model, QName, RefRole, Span};
+use crate::expr::{Arg, ArrowArg, Body, Expr};
 use crate::stdlib;
-use std::collections::HashMap;
+use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, HashSet};
 
 /// A reference that names nothing.
 #[derive(Debug, Clone)]
@@ -29,12 +31,23 @@ impl std::fmt::Display for Unresolved {
     }
 }
 
+/// One import of a scope: the target as written, the scope suffix (``, `*`,
+/// `**` or `alias:<name>`), and whether it is public, so re-exported.
+struct Import {
+    target: Vec<String>,
+    scope: String,
+    public: bool,
+    /// `import all`: private members of the target count too.
+    all: bool,
+}
+
 /// A named scope: a package, definition or usage.
 struct Scope {
     path: Vec<String>,
     kind: Kind,
+    shorthand: Option<String>,
     members: HashMap<String, usize>,
-    imports: Vec<(Vec<String>, String)>,
+    imports: Vec<Import>,
     typings: Vec<QName>,
     specializations: Vec<QName>,
     parent: Option<usize>,
@@ -44,23 +57,95 @@ struct Scope {
 pub struct Resolver {
     scopes: Vec<Scope>,
     by_path: HashMap<Vec<String>, usize>,
-    roots: HashMap<String, usize>,
+    roots: HashMap<String, Vec<usize>>,
+    /// The scope id of every element, by the element's address.
+    ids: HashMap<usize, usize>,
+    /// The scope of each file: it holds the file's root imports.
+    file_scopes: HashSet<usize>,
+    /// Memo of member lookups: (scope, name, public only) to the hit.
+    memo: RefCell<HashMap<(usize, String, bool), Option<usize>>>,
+    /// Memo of lookups whose result met a cycle cut. Valid only inside the
+    /// outermost lookup that is running, and cleared when it returns.
+    scratch: RefCell<HashMap<(usize, String, bool), Option<usize>>>,
+    /// Lookups in progress, to cut an import cycle.
+    active: RefCell<HashSet<(usize, String, bool)>>,
+    /// Memo of base scopes, and the base lookups in progress.
+    bases_memo: RefCell<HashMap<usize, Vec<usize>>>,
+    bases_active: RefCell<HashSet<usize>>,
+    /// How many times a cycle was cut. A result computed while a cut
+    /// happened is not memoized.
+    cuts: Cell<u64>,
 }
 
 impl Resolver {
     /// Build the symbol table of every named element.
+    #[must_use]
     pub fn build(models: &[Model]) -> Resolver {
         let mut ix = Resolver {
             scopes: Vec::new(),
             by_path: HashMap::new(),
             roots: HashMap::new(),
+            ids: HashMap::new(),
+            file_scopes: HashSet::new(),
+            memo: RefCell::new(HashMap::new()),
+            scratch: RefCell::new(HashMap::new()),
+            active: RefCell::new(HashSet::new()),
+            bases_memo: RefCell::new(HashMap::new()),
+            bases_active: RefCell::new(HashSet::new()),
+            cuts: Cell::new(0),
         };
         for m in models {
+            let file = ix.scopes.len();
+            ix.scopes.push(Scope {
+                path: Vec::new(),
+                kind: Kind::Package,
+                shorthand: None,
+                members: HashMap::new(),
+                imports: Vec::new(),
+                typings: Vec::new(),
+                specializations: Vec::new(),
+                parent: None,
+            });
+            ix.file_scopes.insert(file);
             for r in &m.roots {
-                ix.add(r, None, &[]);
+                ix.add_member(r, file, &[]);
             }
         }
         ix
+    }
+
+    /// Add a root element or a member: an import or alias joins the parent's
+    /// import list, anything else gets a scope.
+    fn add_member(&mut self, m: &Element, parent: usize, path: &[String]) {
+        let public = m.visibility.as_deref() != Some("private")
+            && m.visibility.as_deref() != Some("protected");
+        if m.kind == Kind::Import {
+            if let Some(r) = m.refs.first() {
+                if let Some(s) = self.scopes.get_mut(parent) {
+                    s.imports.push(Import {
+                        target: r.name.parts.clone(),
+                        scope: m.import_scope.clone(),
+                        public,
+                        all: m.prefixes.iter().any(|p| p == "all"),
+                    });
+                }
+            }
+            return;
+        }
+        if m.kind == Kind::Alias {
+            if let (Some(n), Some(r)) = (&m.name, m.refs.first()) {
+                if let Some(s) = self.scopes.get_mut(parent) {
+                    s.imports.push(Import {
+                        target: r.name.parts.clone(),
+                        scope: format!("alias:{n}"),
+                        public,
+                        all: false,
+                    });
+                }
+            }
+            return;
+        }
+        self.add(m, Some(parent), path);
     }
 
     fn add(
@@ -69,13 +154,57 @@ impl Resolver {
         parent: Option<usize>,
         parent_path: &[String],
     ) -> Option<usize> {
-        let name = el.name.clone()?;
-        let mut path = parent_path.to_vec();
-        path.push(name.clone());
+        // An unnamed statement such as `then action a {}` or `if x { ... }`
+        // owns nothing: its members belong to the enclosing scope.
+        let mut kind = el.kind.clone();
+        let mut extra_specialization: Option<QName> = None;
+        let name = match (&el.name, &el.kind) {
+            (Some(n), _) => Some(n.clone()),
+            // `perform a.b;` performs the action `b`: a member named `b`
+            // whose members are those of `a.b`.
+            (None, Kind::Relationship(k))
+                if matches!(
+                    k.as_str(),
+                    "perform" | "exhibit" | "include" | "do" | "entry" | "exit"
+                ) =>
+            {
+                let r = el.refs.iter().find(|r| r.role == RefRole::Target)?;
+                kind = Kind::Usage("action".into());
+                extra_specialization = Some(r.name.clone());
+                r.name.chain.last().or(r.name.parts.last()).cloned()
+            }
+            (None, Kind::Relationship(_)) => {
+                for m in &el.members {
+                    self.add_member(m, parent.unwrap_or(0), parent_path);
+                }
+                return None;
+            }
+            // An unnamed redefinition takes the name of what it redefines.
+            (None, _) => el
+                .refs
+                .iter()
+                .find(|r| r.role == RefRole::Redefinition)
+                .and_then(|r| r.name.chain.last().or(r.name.parts.last()).cloned()),
+        };
         let id = self.scopes.len();
+        let mut path = parent_path.to_vec();
+        path.push(name.clone().unwrap_or_else(|| format!("#{id}")));
+        let mut specializations: Vec<QName> = el
+            .refs
+            .iter()
+            .filter(|r| {
+                matches!(
+                    r.role,
+                    RefRole::Specialization | RefRole::Subsetting | RefRole::Redefinition
+                )
+            })
+            .map(|r| r.name.clone())
+            .collect();
+        specializations.extend(extra_specialization);
         self.scopes.push(Scope {
             path: path.clone(),
-            kind: el.kind.clone(),
+            kind,
+            shorthand: el.shorthand.clone(),
             members: HashMap::new(),
             imports: Vec::new(),
             typings: el
@@ -84,43 +213,35 @@ impl Resolver {
                 .filter(|r| r.role == RefRole::Typing)
                 .map(|r| r.name.clone())
                 .collect(),
-            specializations: el
-                .refs
-                .iter()
-                .filter(|r| r.role == RefRole::Specialization)
-                .map(|r| r.name.clone())
-                .collect(),
+            specializations,
             parent,
         });
-        self.by_path.insert(path.clone(), id);
-        if let Some(p) = parent {
-            if let Some(s) = self.scopes.get_mut(p) {
+        self.ids.insert(std::ptr::from_ref(el) as usize, id);
+        if let Some(name) = name {
+            self.by_path.insert(path.clone(), id);
+            let at_root = parent.is_none_or(|p| self.file_scopes.contains(&p));
+            if let Some(s) = parent.and_then(|p| self.scopes.get_mut(p)) {
                 s.members.insert(name.clone(), id);
+                if let Some(short) = &el.short_name {
+                    s.members.insert(short.clone(), id);
+                }
             }
-        } else {
-            self.roots.insert(name, id);
+            if at_root {
+                self.roots.entry(name).or_default().push(id);
+                if let Some(short) = &el.short_name {
+                    self.roots.entry(short.clone()).or_default().push(id);
+                }
+            }
         }
         for m in &el.members {
-            if m.kind == Kind::Import {
-                if let Some(r) = m.refs.first() {
-                    if let Some(s) = self.scopes.get_mut(id) {
-                        s.imports
-                            .push((r.name.parts.clone(), m.import_scope.clone()));
-                    }
-                }
-                continue;
-            }
-            if m.kind == Kind::Alias {
-                if let (Some(n), Some(r)) = (&m.name, m.refs.first()) {
-                    if let Some(s) = self.scopes.get_mut(id) {
-                        s.imports.push((r.name.parts.clone(), format!("alias:{n}")));
-                    }
-                }
-                continue;
-            }
-            self.add(m, Some(id), &path);
+            self.add_member(m, id, &path);
         }
         Some(id)
+    }
+
+    /// The scope id of an element of the models the resolver was built from.
+    pub fn id_of_element(&self, el: &Element) -> Option<usize> {
+        self.ids.get(&(std::ptr::from_ref(el) as usize)).copied()
     }
 
     /// The scope id of a qualified path, when the path names an element.
@@ -146,24 +267,30 @@ impl Resolver {
         let first = name.parts.first()?;
         match from {
             Some(s) => self.lookup_from(s, &name.parts, 0),
-            None => self
-                .roots
-                .get(first)
-                .and_then(|&r| self.descend(r, name.parts.get(1..).unwrap_or(&[]))),
+            None => self.under_root(first, name.parts.get(1..).unwrap_or(&[])),
         }
+    }
+
+    /// Descend from a root package of that name. Two files may each declare
+    /// a root of the same name: the first that holds the path wins.
+    fn under_root(&self, first: &str, rest: &[String]) -> Option<usize> {
+        self.roots
+            .get(first)?
+            .iter()
+            .find_map(|&r| self.descend(r, rest))
     }
 
     /// Whether a name resolves to a model element or a standard library package.
     pub fn resolves(&self, from: Option<usize>, name: &QName) -> bool {
-        if name
-            .parts
+        self.resolve(from, name).is_some() || self.standard_not_loaded(name)
+    }
+
+    /// The name starts with a standard library root that is not loaded, so
+    /// its members cannot be checked.
+    fn standard_not_loaded(&self, name: &QName) -> bool {
+        name.parts
             .first()
-            .map(|p| stdlib::is_standard(p))
-            .unwrap_or(false)
-        {
-            return true;
-        }
-        self.resolve(from, name).is_some()
+            .is_some_and(|p| stdlib::is_standard(p) && !self.roots.contains_key(p))
     }
 
     /// The definition that types a scope, resolved from its parent scope.
@@ -180,45 +307,20 @@ impl Resolver {
     pub fn feature(&self, from: Option<usize>, name: &QName) -> Option<usize> {
         let mut id = self.resolve(from, name)?;
         for seg in &name.chain {
-            id = self.owned_or_inherited(id, seg, 0)?;
+            id = self.owned_or_inherited(id, seg)?;
         }
         Some(id)
     }
 
     /// A member named `seg` of `id`, of its type, or of what its type
     /// specializes.
-    fn owned_or_inherited(&self, id: usize, seg: &str, depth: usize) -> Option<usize> {
-        if depth > 32 {
-            return None;
-        }
-        let s = self.scopes.get(id)?;
-        if let Some(&m) = s.members.get(seg) {
-            return Some(m);
-        }
-        let from = s.parent.or(Some(id));
-        for q in s.typings.iter().chain(s.specializations.iter()) {
-            if let Some(t) = self.resolve(from, q) {
-                if t != id {
-                    if let Some(m) = self.owned_or_inherited(t, seg, depth.saturating_add(1)) {
-                        return Some(m);
-                    }
-                }
-            }
-        }
-        None
+    fn owned_or_inherited(&self, id: usize, seg: &str) -> Option<usize> {
+        self.lookup_member(id, seg, true)
     }
 
     /// Whether a connector end or statement target names a feature.
     pub fn feature_resolves(&self, from: Option<usize>, name: &QName) -> bool {
-        if name
-            .parts
-            .first()
-            .map(|p| stdlib::is_standard(p))
-            .unwrap_or(false)
-        {
-            return true;
-        }
-        self.feature(from, name).is_some()
+        self.feature(from, name).is_some() || self.standard_not_loaded(name)
     }
 
     /// Whether `def` is `target` or specializes it, directly or through a chain.
@@ -237,9 +339,9 @@ impl Resolver {
             return false;
         };
         s.specializations.iter().chain(s.typings.iter()).any(|q| {
-            self.resolve(s.parent.or(Some(def)), q)
-                .map(|d| d != def && self.specializes_depth(d, target, depth.saturating_add(1)))
-                .unwrap_or(false)
+            self.resolve(s.parent.or(Some(def)), q).is_some_and(|d| {
+                d != def && self.specializes_depth(d, target, depth.saturating_add(1))
+            })
         })
     }
 
@@ -251,50 +353,232 @@ impl Resolver {
         let rest = parts.get(1..).unwrap_or(&[]);
         let mut s = Some(scope);
         while let Some(id) = s {
-            if let Some(hit) = self.lookup_member(id, first, depth) {
+            if let Some(hit) = self.lookup_member(id, first, false) {
                 return self.descend(hit, rest);
             }
             s = self.scopes.get(id).and_then(|x| x.parent);
         }
-        if let Some(&r) = self.roots.get(first) {
-            return self.descend(r, rest);
-        }
-        None
+        self.under_root(first, rest)
     }
 
-    fn lookup_member(&self, id: usize, name: &str, depth: usize) -> Option<usize> {
+    /// A member of a scope by name: owned, imported, or inherited through
+    /// typing and specialization. With `public_only`, a private import does
+    /// not count, as when the scope is itself imported with `::*`.
+    fn lookup_member(&self, id: usize, name: &str, public_only: bool) -> Option<usize> {
+        let key = (id, name.to_string(), public_only);
+        if let Some(&hit) = self.memo.borrow().get(&key) {
+            return hit;
+        }
+        if let Some(&hit) = self.scratch.borrow().get(&key) {
+            return hit;
+        }
+        if !self.active.borrow_mut().insert(key.clone()) {
+            self.cuts.set(self.cuts.get().saturating_add(1));
+            return None;
+        }
+        let cuts_before = self.cuts.get();
+        let hit = self.lookup_member_uncached(id, name, public_only);
+        let outermost = {
+            let mut active = self.active.borrow_mut();
+            active.remove(&key);
+            active.is_empty()
+        };
+        if self.cuts.get() == cuts_before {
+            self.memo.borrow_mut().insert(key, hit);
+        } else {
+            self.scratch.borrow_mut().insert(key, hit);
+        }
+        if outermost {
+            self.scratch.borrow_mut().clear();
+        }
+        hit
+    }
+
+    fn lookup_member_uncached(&self, id: usize, name: &str, public_only: bool) -> Option<usize> {
         let scope = self.scopes.get(id)?;
         if let Some(&m) = scope.members.get(name) {
             return Some(m);
         }
-        for (target, import_scope) in &scope.imports {
-            if let Some(alias) = import_scope.strip_prefix("alias:") {
+        for imp in &scope.imports {
+            if public_only && !imp.public {
+                continue;
+            }
+            if let Some(alias) = imp.scope.strip_prefix("alias:") {
                 if alias == name {
-                    return self.lookup_from(id, target, depth.saturating_add(1));
+                    return self.lookup_from(id, &imp.target, 1);
                 }
                 continue;
             }
-            match import_scope.as_str() {
+            match imp.scope.as_str() {
                 "" => {
-                    if target.last().map(String::as_str) == Some(name) {
-                        return self.lookup_from(id, target, depth.saturating_add(1));
+                    if imp.target.last().map(String::as_str) == Some(name) {
+                        return self.lookup_from(id, &imp.target, 1);
                     }
                 }
                 "*" => {
-                    if let Some(t) = self.lookup_from(id, target, depth.saturating_add(1)) {
-                        if let Some(&m) = self.scopes.get(t).and_then(|s| s.members.get(name)) {
+                    for t in self.import_targets(id, &imp.target) {
+                        if let Some(m) = self.lookup_member(t, name, !imp.all) {
                             return Some(m);
                         }
                     }
                 }
                 "**" => {
-                    if let Some(t) = self.lookup_from(id, target, depth.saturating_add(1)) {
+                    for t in self.import_targets(id, &imp.target) {
                         if let Some(m) = self.find_recursive(t, name, 0) {
                             return Some(m);
                         }
                     }
                 }
                 _ => {}
+            }
+        }
+        // Inherited: a member of what the scope is typed by, specializes,
+        // or implicitly specializes by its kind.
+        for t in self.base_scopes(id) {
+            if let Some(m) = self.lookup_member(t, name, true) {
+                return Some(m);
+            }
+        }
+        None
+    }
+
+    /// The scopes a scope inherits from: what it specializes, subsets or
+    /// redefines, then its typings, then the implicit bases of its kind. A
+    /// subsetted usage comes first because its redefinitions shadow the
+    /// members of the type. `part :>> engine` redefines the `engine` the
+    /// parent inherits or sees from outside, not itself: such a reference is
+    /// resolved past the parent's own members.
+    fn base_scopes(&self, id: usize) -> Vec<usize> {
+        if let Some(v) = self.bases_memo.borrow().get(&id) {
+            return v.clone();
+        }
+        if !self.bases_active.borrow_mut().insert(id) {
+            self.cuts.set(self.cuts.get().saturating_add(1));
+            return Vec::new();
+        }
+        let cuts_before = self.cuts.get();
+        let out = self.base_scopes_uncached(id);
+        self.bases_active.borrow_mut().remove(&id);
+        if self.cuts.get() == cuts_before {
+            self.bases_memo.borrow_mut().insert(id, out.clone());
+        }
+        out
+    }
+
+    fn base_scopes_uncached(&self, id: usize) -> Vec<usize> {
+        let Some(scope) = self.scopes.get(id) else {
+            return Vec::new();
+        };
+        let from = scope.parent.or(Some(id));
+        let mut out = Vec::new();
+        for q in scope.specializations.iter().chain(scope.typings.iter()) {
+            let mut t = self.feature(from, q);
+            if t == Some(id) {
+                t = scope.parent.and_then(|p| self.resolve_excluding(p, q, id));
+            }
+            if let Some(t) = t {
+                if t != id && !out.contains(&t) {
+                    out.push(t);
+                }
+            }
+        }
+        // A usage named as a member its parent inherits redefines that
+        // member: `out item image;` in `action focus : Focus` is
+        // `Focus::image`.
+        if let (Some(name), Some(parent)) = (scope.path.last(), scope.parent) {
+            if !name.starts_with('#') {
+                for b in self.base_scopes(parent) {
+                    if let Some(h) = self.lookup_member(b, name, true) {
+                        if h != id && !out.contains(&h) {
+                            out.push(h);
+                        }
+                    }
+                }
+            }
+        }
+        for t in self.implicit_base_ids(id) {
+            if t != id && !out.contains(&t) {
+                out.push(t);
+            }
+        }
+        out
+    }
+
+    /// The scopes of the implicit bases of a scope that are loaded.
+    fn implicit_base_ids(&self, id: usize) -> Vec<usize> {
+        let Some(scope) = self.scopes.get(id) else {
+            return Vec::new();
+        };
+        implicit_bases(&scope.kind, scope.shorthand.as_deref())
+            .into_iter()
+            .filter_map(|base| {
+                let parts: Vec<String> = base.split("::").map(str::to_string).collect();
+                self.under_root(
+                    parts.first().map_or("", String::as_str),
+                    parts.get(1..).unwrap_or(&[]),
+                )
+            })
+            .collect()
+    }
+
+    /// The scopes an import target names. A root name that two files
+    /// declare names both.
+    fn import_targets(&self, from: usize, target: &[String]) -> Vec<usize> {
+        let mut out = Vec::new();
+        if let Some(t) = self.lookup_from(from, target, 1) {
+            out.push(t);
+        }
+        if let [first] = target {
+            if let Some(roots) = self.roots.get(first) {
+                for &r in roots {
+                    if !out.contains(&r) {
+                        out.push(r);
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// Resolve a feature path from a scope, never to `exclude`: the scope's
+    /// inherited members count, and then the enclosing scopes.
+    fn resolve_excluding(&self, from: usize, q: &QName, exclude: usize) -> Option<usize> {
+        let first = q.parts.first()?;
+        let rest = q.parts.get(1..).unwrap_or(&[]);
+        let mut s = Some(from);
+        let mut hit = None;
+        while let Some(id) = s {
+            match self.lookup_member(id, first, false) {
+                Some(h) if h != exclude => {
+                    hit = Some(h);
+                    break;
+                }
+                _ => {}
+            }
+            if let Some(h) = self.inherited_only(id, first) {
+                if h != exclude {
+                    hit = Some(h);
+                    break;
+                }
+            }
+            s = self.scopes.get(id).and_then(|x| x.parent);
+        }
+        let mut id = match hit {
+            Some(h) => self.descend(h, rest)?,
+            None => self.under_root(first, rest)?,
+        };
+        for seg in &q.chain {
+            id = self.owned_or_inherited(id, seg)?;
+        }
+        Some(id)
+    }
+
+    /// A name as the scope inherits it, through its typings, specializations
+    /// and implicit bases, never through its own members.
+    fn inherited_only(&self, id: usize, first: &str) -> Option<usize> {
+        for t in self.base_scopes(id) {
+            if let Some(hit) = self.lookup_member(t, first, true) {
+                return Some(hit);
             }
         }
         None
@@ -305,7 +589,7 @@ impl Resolver {
             return None;
         }
         let scope = self.scopes.get(id)?;
-        if let Some(&m) = scope.members.get(name) {
+        if let Some(m) = self.lookup_member(id, name, true) {
             return Some(m);
         }
         for &m in scope.members.values() {
@@ -318,7 +602,7 @@ impl Resolver {
 
     fn descend(&self, mut id: usize, rest: &[String]) -> Option<usize> {
         for part in rest {
-            id = self.lookup_member(id, part, 0)?;
+            id = self.lookup_member(id, part, true)?;
         }
         Some(id)
     }
@@ -345,14 +629,7 @@ fn visit_element<'a>(
     scope: Option<usize>,
     f: &mut dyn FnMut(&'a Model, &'a Element, Option<usize>, Option<usize>),
 ) {
-    let own = el.name.as_ref().and_then(|n| {
-        let mut path = scope
-            .and_then(|s| ix.scopes.get(s))
-            .map(|s| s.path.clone())
-            .unwrap_or_default();
-        path.push(n.clone());
-        ix.id_of(&path)
-    });
+    let own = ix.id_of_element(el);
     f(m, el, scope, own);
     let inner = own.or(scope);
     for c in &el.members {
@@ -361,13 +638,30 @@ fn visit_element<'a>(
 }
 
 /// Resolve every typing, specialization and import reference of every model,
-/// and every end of a connector. A redefinition or subsetting reference is
-/// not checked: its target may be inherited, and when the parent is in scope
-/// the reference is right by construction.
+/// every end of a connector, and every name in an expression. A
+/// redefinition or subsetting reference is not checked: its target may be
+/// inherited, and when the parent is in scope the reference is right by
+/// construction.
+#[must_use]
 pub fn check(models: &[Model]) -> Vec<Unresolved> {
+    check_scoped(models, models.len())
+}
+
+/// As `check`, over the first `report` models, with the rest, such as the
+/// standard library, loaded for resolution only.
+#[must_use]
+pub fn check_scoped(models: &[Model], report: usize) -> Vec<Unresolved> {
+    check_names(models, report, true)
+}
+
+/// As `check_scoped`. With `expressions` false, names inside expressions
+/// are not checked.
+#[must_use]
+pub fn check_names(models: &[Model], report: usize, expressions: bool) -> Vec<Unresolved> {
     let ix = Resolver::build(models);
     let mut out = Vec::new();
-    visit(&ix, models, &mut |m, el, scope, own| {
+    let reported = models.get(..report).unwrap_or(models);
+    visit(&ix, reported, &mut |m, el, scope, own| {
         let from = scope.or(own);
         let connector = match &el.kind {
             Kind::Usage(k) => matches!(
@@ -404,6 +698,368 @@ pub fn check(models: &[Model]) -> Vec<Unresolved> {
                 });
             }
         }
+        if !expressions {
+            return;
+        }
+        if let Some(v) = &el.value {
+            let mut ex = ExprCheck {
+                ix: &ix,
+                path: &m.path,
+                from: [own.or(scope), scope],
+                locals: Vec::new(),
+                out: &mut out,
+            };
+            ex.expr(v);
+        }
+    });
+    out
+}
+
+/// Name checks inside one expression, with the names its bodies declare.
+struct ExprCheck<'a> {
+    ix: &'a Resolver,
+    path: &'a str,
+    from: [Option<usize>; 2],
+    locals: Vec<String>,
+    out: &'a mut Vec<Unresolved>,
+}
+
+impl ExprCheck<'_> {
+    fn name(&mut self, q: &QName) {
+        if let [first] = q.parts.as_slice() {
+            if self.locals.iter().any(|l| l == first) {
+                return;
+            }
+        }
+        let ok = self.from.iter().any(|f| self.ix.feature_resolves(*f, q));
+        if !ok {
+            self.out.push(Unresolved {
+                path: self.path.to_string(),
+                span: q.span,
+                name: q.text(),
+            });
+        }
+    }
+
+    fn args(&mut self, args: &[Arg]) {
+        for a in args {
+            match a {
+                Arg::Positional(e) | Arg::Named(_, e) => self.expr(e),
+            }
+        }
+    }
+
+    fn body(&mut self, b: &Body) {
+        let depth = self.locals.len();
+        for m in &b.members {
+            if let Some(n) = &m.name {
+                self.locals.push(n.clone());
+            }
+            for r in &m.refs {
+                if matches!(r.role, RefRole::Typing | RefRole::Specialization) {
+                    self.name(&r.name);
+                }
+            }
+            if let Some(v) = &m.value {
+                self.expr(v);
+            }
+        }
+        if let Some(r) = &b.result {
+            self.expr(r);
+        }
+        self.locals.truncate(depth);
+    }
+
+    fn expr(&mut self, e: &Expr) {
+        match e {
+            Expr::Ref(q) | Expr::Metadata(q) | Expr::All(q) => self.name(q),
+            Expr::Classify(_, a, q) => {
+                if let Some(a) = a {
+                    self.expr(a);
+                }
+                self.name(q);
+            }
+            Expr::Invoke(q, args) | Expr::New(q, args) => {
+                self.name(q);
+                self.args(args);
+            }
+            Expr::Arrow(a, f, arg) => {
+                self.expr(a);
+                self.name(f);
+                match arg {
+                    ArrowArg::Body(b) => self.body(b),
+                    ArrowArg::Function(q) => self.name(q),
+                    ArrowArg::Args(args) => self.args(args),
+                }
+            }
+            Expr::Collect(a, b) | Expr::Select(a, b) => {
+                self.expr(a);
+                self.body(b);
+            }
+            Expr::Body(b) => self.body(b),
+            Expr::Chain(a, _) | Expr::Unary(_, a) => self.expr(a),
+            Expr::Binary(_, a, b) | Expr::Index(a, b) | Expr::Bracket(a, b) => {
+                self.expr(a);
+                self.expr(b);
+            }
+            Expr::Conditional(a, b, c) => {
+                self.expr(a);
+                self.expr(b);
+                self.expr(c);
+            }
+            Expr::Sequence(items) => {
+                for i in items {
+                    self.expr(i);
+                }
+            }
+            Expr::Null
+            | Expr::Bool(_)
+            | Expr::Int(_)
+            | Expr::Real(_)
+            | Expr::Str(_)
+            | Expr::Infinity => {}
+        }
+    }
+}
+
+/// The root packages the implicit bases live in.
+#[must_use]
+pub fn implicit_bases_roots() -> Vec<&'static str> {
+    let mut out: Vec<&'static str> = Vec::new();
+    for kind in ALL_KINDS {
+        for def in [true, false] {
+            let k = if def {
+                Kind::Definition((*kind).to_string())
+            } else {
+                Kind::Usage((*kind).to_string())
+            };
+            for base in implicit_bases(&k, None) {
+                if let Some(root) = base.split("::").next() {
+                    if !out.contains(&root) {
+                        out.push(root);
+                    }
+                }
+            }
+        }
+    }
+    for sh in [
+        "send",
+        "accept",
+        "assign",
+        "if",
+        "while",
+        "for",
+        "terminate",
+    ] {
+        for base in implicit_bases(&Kind::Usage("action".into()), Some(sh)) {
+            if let Some(root) = base.split("::").next() {
+                if !out.contains(&root) {
+                    out.push(root);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Every kind word the implicit base table knows.
+const ALL_KINDS: &[&str] = &[
+    "part",
+    "item",
+    "attribute",
+    "enum",
+    "port",
+    "action",
+    "perform",
+    "merge",
+    "decide",
+    "join",
+    "fork",
+    "send",
+    "accept",
+    "assign",
+    "terminate",
+    "state",
+    "exhibit",
+    "transition",
+    "occurrence",
+    "requirement",
+    "concern",
+    "constraint",
+    "calc",
+    "case",
+    "analysis",
+    "verification",
+    "use",
+    "include",
+    "connection",
+    "connect",
+    "interface",
+    "allocation",
+    "allocate",
+    "flow",
+    "succession",
+    "binding",
+    "bind",
+    "message",
+    "metadata",
+    "view",
+    "viewpoint",
+    "rendering",
+    "class",
+    "struct",
+    "classifier",
+    "type",
+    "namespace",
+    "datatype",
+    "assoc",
+    "behavior",
+    "function",
+    "predicate",
+    "interaction",
+    "metaclass",
+    "feature",
+    "",
+    "step",
+    "expr",
+    "bool",
+    "inv",
+    "connector",
+    "multiplicity",
+];
+
+/// The library elements an element of a kind implicitly specializes, by
+/// qualified name. From the `SysML` v2 Systems Library and the `KerML`
+/// Kernel Semantic Library. An action with a shorthand word, such as
+/// `send`, specializes the matching library action.
+#[must_use]
+pub fn implicit_bases(kind: &Kind, shorthand: Option<&str>) -> Vec<&'static str> {
+    let mut out: Vec<&'static str> = Vec::new();
+    if let Some(sh) = shorthand {
+        out.extend(match sh {
+            "send" => vec!["Actions::SendAction"],
+            "accept" => vec!["Actions::AcceptAction"],
+            "assign" => vec!["Actions::AssignmentAction"],
+            "if" => vec!["Actions::IfThenElseAction", "Actions::IfThenAction"],
+            "while" | "loop" | "until" => vec!["Actions::WhileLoopAction"],
+            "for" => vec!["Actions::ForLoopAction"],
+            "terminate" => vec!["Actions::TerminateAction"],
+            _ => vec![],
+        });
+    }
+    let k = match kind {
+        Kind::Definition(k) | Kind::Usage(k) | Kind::Relationship(k) => k.as_str(),
+        _ => return out,
+    };
+    let def = matches!(kind, Kind::Definition(_));
+    out.extend(match (k, def) {
+        ("part", true) => vec!["Parts::Part"],
+        ("part", false) => vec!["Parts::parts", "Parts::Part"],
+        ("item", true) => vec!["Items::Item"],
+        ("item", false) => vec!["Items::items", "Items::Item"],
+        ("attribute" | "enum", true) => vec!["Attributes::AttributeValue"],
+        ("attribute" | "enum", false) => {
+            vec!["Attributes::attributeValues", "Attributes::AttributeValue"]
+        }
+        ("port", true) => vec!["Ports::Port"],
+        ("port", false) => vec!["Ports::ports", "Ports::Port"],
+        ("action", true) => vec!["Actions::Action"],
+        ("action" | "perform", false) => vec!["Actions::actions", "Actions::Action"],
+        ("merge", false) => vec!["Actions::MergeAction"],
+        ("decide", false) => vec!["Actions::DecisionAction"],
+        ("join", false) => vec!["Actions::JoinAction"],
+        ("fork", false) => vec!["Actions::ForkAction"],
+        ("send", false) => vec!["Actions::SendAction"],
+        ("accept", false) => vec!["Actions::AcceptAction"],
+        ("assign", false) => vec!["Actions::AssignmentAction"],
+        ("terminate", false) => vec!["Actions::TerminateAction"],
+        ("state", true) => vec!["States::StateAction"],
+        ("state" | "exhibit", false) => {
+            vec!["States::stateActions", "States::StateAction"]
+        }
+        ("transition", false) => vec!["Actions::transitionActions", "Actions::TransitionAction"],
+        ("occurrence", true) => vec!["Occurrences::Occurrence"],
+        ("occurrence", false) => vec!["Occurrences::occurrences", "Occurrences::Occurrence"],
+        ("requirement", true) => vec!["Requirements::RequirementCheck"],
+        ("requirement", false) => vec![
+            "Requirements::requirementChecks",
+            "Requirements::RequirementCheck",
+        ],
+        ("concern", true) => vec!["Requirements::ConcernCheck"],
+        ("concern", false) => vec!["Requirements::concernChecks", "Requirements::ConcernCheck"],
+        ("constraint", true) => vec!["Constraints::ConstraintCheck"],
+        ("constraint", false) => vec![
+            "Constraints::constraintChecks",
+            "Constraints::ConstraintCheck",
+        ],
+        ("calc", true) => vec!["Calculations::Calculation"],
+        ("calc", false) => vec!["Calculations::calculations", "Calculations::Calculation"],
+        ("case", true) => vec!["Cases::Case"],
+        ("case", false) => vec!["Cases::cases", "Cases::Case"],
+        ("analysis", true) => vec!["AnalysisCases::AnalysisCase"],
+        ("analysis", false) => vec![
+            "AnalysisCases::analysisCases",
+            "AnalysisCases::AnalysisCase",
+        ],
+        ("verification", true) => vec!["VerificationCases::VerificationCase"],
+        ("verification", false) => vec![
+            "VerificationCases::verificationCases",
+            "VerificationCases::VerificationCase",
+        ],
+        ("use", true) => vec!["UseCases::UseCase"],
+        ("use" | "include", false) => vec!["UseCases::useCases", "UseCases::UseCase"],
+        ("connection", true) => vec!["Connections::Connection", "Connections::BinaryConnection"],
+        ("connection" | "connect", false) => vec![
+            "Connections::connections",
+            "Connections::binaryConnections",
+            "Connections::Connection",
+        ],
+        ("interface", true) => vec!["Interfaces::Interface", "Interfaces::BinaryInterface"],
+        ("interface", false) => vec![
+            "Interfaces::interfaces",
+            "Interfaces::binaryInterfaces",
+            "Interfaces::Interface",
+        ],
+        ("allocation", true) => vec!["Allocations::Allocation"],
+        ("allocation" | "allocate", false) => {
+            vec!["Allocations::allocations", "Allocations::Allocation"]
+        }
+        ("flow", true) => vec!["Flows::Flow"],
+        ("flow", false) => vec!["Flows::flows", "Flows::Flow"],
+        ("succession", false) => vec![
+            "Occurrences::happensBeforeLinks",
+            "Occurrences::HappensBefore",
+        ],
+        ("binding" | "bind", false) => vec!["Links::selfLinks", "Links::SelfLink"],
+        ("message", false) => vec!["Flows::messages", "Flows::Message"],
+        ("metadata", true) => vec!["Metadata::MetadataItem"],
+        ("metadata", false) => vec!["Metadata::metadataItems", "Metadata::MetadataItem"],
+        ("view", true) => vec!["Views::View"],
+        ("view", false) => vec!["Views::views", "Views::View"],
+        ("viewpoint", true) => vec!["Views::ViewpointCheck"],
+        ("viewpoint", false) => vec!["Views::viewpointChecks", "Views::ViewpointCheck"],
+        ("rendering", true) => vec!["Views::Rendering"],
+        ("rendering", false) => vec!["Views::renderings", "Views::Rendering"],
+        // KerML
+        ("class" | "struct", true) => vec!["Objects::Object"],
+        ("classifier" | "type" | "namespace", true) => vec!["Base::Anything"],
+        ("datatype", true) => vec!["Base::DataValue"],
+        ("assoc", true) => vec!["Links::Link", "Links::BinaryLink"],
+        ("behavior", true) => vec!["Performances::Performance"],
+        ("function", true) => vec!["Performances::Evaluation"],
+        ("predicate", true) => vec!["Performances::BooleanEvaluation"],
+        ("interaction", true) => vec!["Transfers::Transfer"],
+        ("metaclass", true) => vec!["Metaobjects::Metaobject"],
+        ("feature" | "", false) => vec!["Base::things"],
+        ("step", false) => vec!["Performances::performances", "Performances::Performance"],
+        ("expr", false) => vec!["Performances::evaluations", "Performances::Evaluation"],
+        ("bool" | "inv", false) => vec![
+            "Performances::booleanEvaluations",
+            "Performances::BooleanEvaluation",
+        ],
+        ("connector", false) => vec!["Links::links", "Links::Link"],
+        ("multiplicity", false) => vec!["Base::naturals"],
+        _ => vec![],
     });
     out
 }

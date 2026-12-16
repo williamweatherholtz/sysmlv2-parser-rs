@@ -1,4 +1,4 @@
-//! Recursive-descent parser for the SysML v2 textual notation.
+//! Recursive-descent parser for the `SysML` v2 textual notation.
 //!
 //! It covers packages, imports, aliases, comments, definitions, usages with
 //! typing, specialization, redefinition, subsetting, multiplicity and values,
@@ -6,6 +6,7 @@
 //! a value or an expression body is consumed as a balanced token run.
 
 use crate::ast::{Element, Kind, Model, QName, RefRole, Reference, Span};
+use crate::expr::{Arg, ArrowArg, Body, Expr};
 use crate::lexer::{lex, Tok, Token};
 use scanml_verified::{matching_close, Class, Cursor};
 
@@ -132,9 +133,13 @@ const USAGE_KINDS: &[&str] = &[
     "succession",
     "message",
     "transition",
+    "merge",
+    "decide",
+    "join",
+    "fork",
 ];
 
-/// KerML classifier kinds. They take no `def` keyword.
+/// `KerML` classifier kinds. They take no `def` keyword.
 const KERML_CLASSIFIERS: &[&str] = &[
     "class",
     "classifier",
@@ -150,7 +155,7 @@ const KERML_CLASSIFIERS: &[&str] = &[
     "namespace",
 ];
 
-/// KerML feature kinds.
+/// `KerML` feature kinds.
 const KERML_FEATURES: &[&str] = &[
     "feature",
     "step",
@@ -202,10 +207,6 @@ const RELATIONSHIPS: &[&str] = &[
     "assume",
     "assert",
     "event",
-    "merge",
-    "decide",
-    "join",
-    "fork",
     "terminate",
     "message",
     "specialization",
@@ -258,43 +259,95 @@ const TAIL_WORDS: &[&str] = &[
     "in",
 ];
 
-/// Kinds whose body may hold a bare expression.
+/// Kinds whose body holds expressions: a bare expression is a result, and
+/// `if` opens a conditional expression.
 const EXPRESSION_BODIES: &[&str] = &[
     "expr",
     "function",
     "predicate",
-    "step",
     "inv",
     "bool",
-    "behavior",
-    "interaction",
     "constraint",
     "calc",
     "requirement",
     "concern",
     "verification",
-    "if",
-    "while",
-    "until",
     "assert",
     "assume",
     "require",
-    "then",
-    "transition",
-    "do",
-    "entry",
-    "exit",
     "objective",
     "analysis",
     "case",
     "use case",
-    "action",
     "return",
     "subject",
     "expression",
 ];
 
+/// Kinds whose body holds control steps: `if`, `while` and `then` are
+/// statements, and a bare expression is a step.
+const CONTROL_BODIES: &[&str] = &[
+    "action",
+    "state",
+    "transition",
+    "then",
+    "do",
+    "entry",
+    "exit",
+    "if",
+    "while",
+    "until",
+    "for",
+    "loop",
+    "step",
+    "behavior",
+    "interaction",
+];
+
+/// Prefix words that only modify a declaration, so they never stand for an
+/// unnamed usage on their own, unlike `return : T` or `subject;`.
+const MODIFIER_PREFIXES: &[&str] = &[
+    "timeslice",
+    "snapshot",
+    "portion",
+    "individual",
+    "event",
+    "variation",
+    "derived",
+    "readonly",
+    "constant",
+    "var",
+];
+
+/// Statement words that may lead a usage declaration: `then action a {}`,
+/// `perform action b;`, `entry action c;`.
+const STATEMENT_PREFIXES: &[&str] = &[
+    "then", "first", "else", "do", "entry", "exit", "perform", "exhibit", "include", "member",
+    "loop",
+];
+
+/// Action shorthand words after a usage name. They type the action by a
+/// library action, see the resolver.
+const SHORTHANDS: &[&str] = &[
+    "send",
+    "accept",
+    "assign",
+    "if",
+    "while",
+    "for",
+    "loop",
+    "until",
+    "terminate",
+];
+
+/// Words that open an expression and never a member.
+const EXPRESSION_STARTERS: &[&str] = &[
+    "not", "all", "null", "true", "false", "new", "istype", "hastype", "as", "meta",
+];
+
 struct Parser {
+    /// The short name of the name just read, see `name_with_short`.
+    last_short: Option<String>,
     toks: Vec<Token>,
     classes: Vec<Class>,
     cur: Cursor,
@@ -314,6 +367,7 @@ pub fn parse_file(path: &str, src: &str) -> PResult<Model> {
     let classes = toks.iter().map(|t| class_of(&t.tok)).collect();
     let len = toks.len().max(1);
     let mut p = Parser {
+        last_short: None,
         toks,
         classes,
         cur: Cursor::new(len),
@@ -350,9 +404,6 @@ impl Parser {
     }
     fn peek_at(&self, n: usize) -> &Tok {
         &self.token_at(self.cur.ahead(n)).tok
-    }
-    fn prev(&self) -> Option<&Tok> {
-        self.cur.pos.checked_sub(1).map(|i| &self.token_at(i).tok)
     }
     fn span(&self) -> Span {
         self.token_at(self.cur.pos).span
@@ -534,6 +585,7 @@ impl Parser {
         self.bump(); // package
         let mut el = Element::new(kind, span);
         el.name = Some(self.name_with_short()?);
+        el.short_name = self.last_short.take();
         self.body_or_semicolon(&mut el, Some("package"))?;
         Ok(el)
     }
@@ -574,6 +626,7 @@ impl Parser {
         self.bump();
         let mut el = Element::new(Kind::Alias, span);
         el.name = Some(self.name_with_short()?);
+        el.short_name = self.last_short.take();
         if !self.eat_kw("for") {
             return Err(self.err("expected \"for\" in alias".into()));
         }
@@ -592,6 +645,7 @@ impl Parser {
         let mut el = Element::new(Kind::Comment, span);
         if self.is_punct("<") {
             el.name = Some(self.name_with_short()?);
+            el.short_name = self.last_short.take();
         } else if let Tok::Ident(s) = self.peek() {
             if s != "locale" {
                 el.name = Some(self.ident()?);
@@ -610,6 +664,7 @@ impl Parser {
         let mut el = Element::new(Kind::Comment, span);
         if self.is_punct("<") {
             el.name = Some(self.name_with_short()?);
+            el.short_name = self.last_short.take();
         } else if let Tok::Ident(s) = self.peek() {
             if s != "about" && s != "locale" {
                 el.name = Some(self.ident()?);
@@ -667,8 +722,10 @@ impl Parser {
         }
     }
 
-    /// `<short> name` or `name`. The short name is kept out of the tree.
+    /// `<short> name` or `name`. With only a short name, that is the name.
+    /// Otherwise the short name is stored in `self.last_short`.
     fn name_with_short(&mut self) -> PResult<String> {
+        self.last_short = None;
         if self.eat_punct("<") {
             let short = self.ident()?;
             self.expect_punct(">")?;
@@ -680,6 +737,7 @@ impl Parser {
                     return Ok(short);
                 }
             }
+            self.last_short = Some(short);
         }
         self.ident()
     }
@@ -688,6 +746,25 @@ impl Parser {
     fn feature(&mut self, parent_kind: Option<&str>) -> PResult<Element> {
         let span = self.span();
         let mut el = Element::new(Kind::Usage(String::new()), span);
+
+        let in_expression_body = parent_kind.is_some_and(|pk| EXPRESSION_BODIES.contains(&pk));
+        let in_control_body = parent_kind.is_some_and(|pk| CONTROL_BODIES.contains(&pk));
+        if in_expression_body || in_control_body {
+            let starts_expression = match self.peek() {
+                Tok::Number(_) | Tok::Str(_) => true,
+                Tok::Punct("(" | "{" | "-" | "+" | "~" | "*") => true,
+                Tok::Punct(".") => matches!(self.peek_at(1), Tok::Number(_)),
+                Tok::Ident(w) => {
+                    EXPRESSION_STARTERS.contains(&w.as_str())
+                        || (w == "if" && in_expression_body)
+                        || (in_expression_body && matches!(self.peek_at(1), Tok::Punct("}")))
+                }
+                _ => false,
+            };
+            if starts_expression {
+                return self.expression_statement();
+            }
+        }
 
         loop {
             match self.peek().clone() {
@@ -720,6 +797,14 @@ impl Parser {
                     }
                     self.body_or_semicolon(&mut el, Some("metadata"))?;
                     return Ok(el);
+                }
+                // A modifier word such as `timeslice` or `portion` is a name
+                // when a declaration continues after it: `in timeslice : T;`.
+                Tok::Ident(w)
+                    if MODIFIER_PREFIXES.contains(&w.as_str())
+                        && matches!(self.peek_at(1), Tok::Punct(":" | ";" | "[" | "=")) =>
+                {
+                    break;
                 }
                 Tok::Ident(w) if PREFIXES.contains(&w.as_str()) => {
                     // A prefix word is a relationship when no kind word follows it.
@@ -785,21 +870,18 @@ impl Parser {
         }
 
         // No kind word: an inferred usage such as `a;` in an enum, or `x = 5;`.
-        let expression_allowed = parent_kind
-            .map(|pk| EXPRESSION_BODIES.contains(&pk))
-            .unwrap_or(false);
+        let expression_allowed = in_expression_body || in_control_body;
+        if let Tok::Ident(w) = self.peek() {
+            // `in redefines ifTest;`: a relation word opens the relations of
+            // an unnamed usage.
+            if self.is_relation_word(w) && !matches!(w.as_str(), "then" | "first") {
+                return self.after_kind(el, "", parent_kind);
+            }
+        }
         if matches!(self.peek(), Tok::Ident(_) | Tok::Quoted(_)) {
             let usage_follows = matches!(
                 self.peek_at(1),
-                Tok::Punct(";")
-                    | Tok::Punct("=")
-                    | Tok::Punct(":=")
-                    | Tok::Punct(":")
-                    | Tok::Punct(":>")
-                    | Tok::Punct(":>>")
-                    | Tok::Punct("::>")
-                    | Tok::Punct("[")
-                    | Tok::Punct("{")
+                Tok::Punct(";" | "=" | ":=" | ":" | ":>" | ":>>" | "::>" | "[" | "{")
             ) || self.is_kw_at(1, "default")
                 || self.is_kw_at(1, "defined");
             if usage_follows || !expression_allowed {
@@ -809,14 +891,8 @@ impl Parser {
 
         // Prefix words alone, such as `objective { ... }` or `return : Real;`,
         // and a shorthand redefinition such as `:>> mass = 10;`.
-        if matches!(
-            self.peek(),
-            Tok::Punct(":>>") | Tok::Punct(":>") | Tok::Punct("::>") | Tok::Punct("=")
-        ) || (!el.prefixes.is_empty()
-            && matches!(
-                self.peek(),
-                Tok::Punct("{") | Tok::Punct(";") | Tok::Punct(":") | Tok::Punct("=")
-            ))
+        if matches!(self.peek(), Tok::Punct(":>>" | ":>" | "::>" | "="))
+            || (!el.prefixes.is_empty() && matches!(self.peek(), Tok::Punct("{" | ";" | ":" | "=")))
         {
             return self.after_kind(el, "", parent_kind);
         }
@@ -834,7 +910,7 @@ impl Parser {
             || KERML_FEATURES.contains(&w)
     }
 
-    /// A KerML classifier: the kind is set, no `def` keyword follows.
+    /// A `KerML` classifier: the kind is set, no `def` keyword follows.
     fn after_kind_classifier(
         &mut self,
         el: Element,
@@ -917,15 +993,39 @@ impl Parser {
         if self.is_punct("[") {
             self.balanced("[", "]")?;
         }
+        // A reserved word such as `exit` or `do` is still a name when a
+        // declaration continues after it: `step exit[1];`.
+        let declaration_next = matches!(
+            self.peek_at(1),
+            Tok::Punct("[" | ":" | ";" | "{" | ":>" | ":>>" | "::>")
+        );
         let is_name = match self.peek() {
             Tok::Quoted(_) => true,
-            Tok::Ident(s) => !self.is_relation_word(s) && !TAIL_WORDS.contains(&s.as_str()),
+            Tok::Ident(s) => {
+                (!self.is_relation_word(s) && !TAIL_WORDS.contains(&s.as_str()))
+                    || (declaration_next
+                        && (SHORTHANDS.contains(&s.as_str())
+                            || matches!(
+                                s.as_str(),
+                                "entry" | "exit" | "do" | "at" | "when" | "after" | "new"
+                            )))
+            }
             _ => false,
         };
         if is_name {
             {
-                if matches!(self.peek_at(1), Tok::Punct(".")) {
-                    // `flow a.b to c.d`: a feature chain, not a name.
+                // `flow a.b to c.d`, `succession a then b`, `flow a to b`,
+                // `binding a = b`: a connector end, not a name.
+                let connector = matches!(
+                    kind,
+                    "succession" | "succession flow" | "flow" | "binding" | "message" | "connector"
+                );
+                let end_follows = matches!(self.peek_at(1), Tok::Punct("."))
+                    || (connector
+                        && (self.is_kw_at(1, "then")
+                            || self.is_kw_at(1, "to")
+                            || (kind == "binding" && matches!(self.peek_at(1), Tok::Punct("=")))));
+                if end_follows {
                     let name = self.feature_path()?;
                     el.refs.push(Reference {
                         role: RefRole::Target,
@@ -936,10 +1036,12 @@ impl Parser {
                         el.prefixes.push(format!("end:{end}"));
                     }
                     el.name = Some(self.name_with_short()?);
+                    el.short_name = self.last_short.take();
                 }
             }
         } else if self.is_punct("<") {
             el.name = Some(self.name_with_short()?);
+            el.short_name = self.last_short.take();
         }
 
         self.relations(&mut el, is_def)?;
@@ -955,6 +1057,7 @@ impl Parser {
                     }
                     if matches!(self.peek(), Tok::Ident(_) | Tok::Quoted(_)) {
                         el.name = Some(self.name_with_short()?);
+                        el.short_name = self.last_short.take();
                     }
                     self.relations(&mut el, is_def)?;
                 }
@@ -968,10 +1071,11 @@ impl Parser {
             } else {
                 self.bump();
             }
-            if self.is_punct("{") {
-                self.balanced("{", "}")?;
+            // A binding end may carry a multiplicity: `binding [1] a = [1] b;`.
+            if self.is_punct("[") {
+                self.balanced("[", "]")?;
             }
-            self.expression_until_body()?;
+            el.value = Some(Box::new(self.expr()?));
         }
 
         // Connector and relationship tails: `connect a to b`, `by x`, `of X from a to b`.
@@ -1024,13 +1128,15 @@ impl Parser {
                 self.qname_list(RefRole::Redefinition, el)?;
             } else if self.eat_kw("references") {
                 self.qname_list(RefRole::Subsetting, el)?;
-            } else if self.eat_kw("subtype") || self.eat_kw("subclassifier") {
+            } else if self.eat_kw("subtype")
+                || self.eat_kw("subclassifier")
+                || self.eat_kw("conjugates")
+            {
                 self.qname_list(RefRole::Specialization, el)?;
             } else if self.eat_kw("unions")
                 || self.eat_kw("intersects")
                 || self.eat_kw("differences")
                 || self.eat_kw("chains")
-                || self.eat_kw("conjugates")
             {
                 self.qname_list(RefRole::Target, el)?;
             } else if (self.is_kw("disjoint") && self.is_kw_at(1, "from"))
@@ -1091,11 +1197,11 @@ impl Parser {
     /// The tail is scanned generically: qualified names become targets.
     fn tail(&mut self, el: &mut Element) -> PResult<()> {
         match self.peek() {
-            Tok::Punct(";") | Tok::Punct("{") | Tok::Eof => return Ok(()),
+            Tok::Punct(";" | "{") | Tok::Eof => return Ok(()),
             Tok::Ident(w)
                 if TAIL_WORDS.contains(&w.as_str())
                     || matches!(w.as_str(), "ordered" | "nonunique") => {}
-            Tok::Punct("(") | Tok::Punct("=") | Tok::Punct(":=") => {}
+            Tok::Punct("(" | "=" | ":=") => {}
             _ => return Err(self.err(format!("unexpected {} after a usage", self.describe()))),
         }
         self.scan_targets(el)
@@ -1105,33 +1211,104 @@ impl Parser {
     /// names outside keywords become targets.
     fn scan_targets(&mut self, el: &mut Element) -> PResult<()> {
         let mut depth = 0usize;
+        let mut last_word = String::new();
         loop {
             match self.peek() {
                 Tok::Eof => return Err(self.err("unexpected end of file in a statement".into())),
                 Tok::Punct(";") if depth == 0 => return Ok(()),
                 Tok::Punct("{") if depth == 0 => return Ok(()),
                 Tok::Punct("}") if depth == 0 => return Ok(()),
-                Tok::Punct("(") | Tok::Punct("[") | Tok::Punct("{") => {
+                Tok::Punct("(") if depth == 0 && last_word == "connect" => {
+                    self.end_list(el)?;
+                }
+                Tok::Punct("(" | "[" | "{") => {
                     depth = depth.saturating_add(1);
                     self.bump();
                 }
-                Tok::Punct(")") | Tok::Punct("]") | Tok::Punct("}") => {
+                Tok::Punct(")" | "]" | "}") => {
                     depth = depth.saturating_sub(1);
                     self.bump();
                 }
+                Tok::Ident(w) if depth == 0 && w == "of" => {
+                    // `flow of Fuel`, or `flow of fuel : Fuel`: a payload type.
+                    last_word = w.clone();
+                    self.bump();
+                    if matches!(self.peek(), Tok::Ident(_) | Tok::Quoted(_))
+                        && matches!(self.peek_at(1), Tok::Punct(":"))
+                    {
+                        self.bump();
+                        self.bump();
+                    }
+                    if matches!(self.peek(), Tok::Ident(_) | Tok::Quoted(_)) {
+                        let name = self.qname()?;
+                        el.refs.push(Reference {
+                            role: RefRole::Typing,
+                            name,
+                        });
+                    }
+                }
+                Tok::Ident(w)
+                    if depth == 0 && matches!(w.as_str(), "when" | "after" | "at" | "if") =>
+                {
+                    // A time or change trigger, or a guard: an expression.
+                    last_word = w.clone();
+                    self.bump();
+                    self.condition(el)?;
+                }
+                Tok::Ident(w) if depth == 0 && w == "do" && self.is_transition(el) => {
+                    // The effect of a transition: an action member named `effect`.
+                    last_word = w.clone();
+                    self.bump();
+                    let span = self.span();
+                    if self.declaration_follows(0) {
+                        let mut effect = self.feature(None)?;
+                        effect.name.get_or_insert_with(|| "effect".into());
+                        el.members.push(effect);
+                    } else if let Tok::Ident(sh) = self.peek().clone() {
+                        if SHORTHANDS.contains(&sh.as_str()) {
+                            let mut effect = Element::new(Kind::Usage("action".into()), span);
+                            effect.name = Some("effect".into());
+                            effect.shorthand = Some(sh);
+                            el.members.push(effect);
+                        }
+                    }
+                }
+                Tok::Ident(w) if depth == 0 && SHORTHANDS.contains(&w.as_str()) => {
+                    last_word = w.clone();
+                    if el.shorthand.is_none() && matches!(el.kind, Kind::Usage(_)) {
+                        el.shorthand = Some(w.clone());
+                    }
+                    let accept = w == "accept";
+                    self.bump();
+                    let span = self.span();
+                    if accept {
+                        self.accept_payload(el)?;
+                    }
+                    if accept && self.is_transition(el) {
+                        // The trigger of a transition: an accept action named `accepter`.
+                        let mut accepter = Element::new(Kind::Usage("action".into()), span);
+                        accepter.name = Some("accepter".into());
+                        accepter.shorthand = Some("accept".into());
+                        el.members.push(accepter);
+                    }
+                }
+                Tok::Quoted(_) if depth == 0 => {
+                    self.end(el)?;
+                }
                 Tok::Ident(w)
                     if depth == 0
-                        && !self.is_relation_word(w)
-                        && !RELATIONSHIPS.contains(&w.as_str())
-                        && !TAIL_WORDS.contains(&w.as_str())
-                        && !PREFIXES.contains(&w.as_str())
-                        && !self.is_kind_word(w) =>
+                        && ((!self.is_relation_word(w)
+                            && !RELATIONSHIPS.contains(&w.as_str())
+                            && !TAIL_WORDS.contains(&w.as_str())
+                            && !PREFIXES.contains(&w.as_str())
+                            && !self.is_kind_word(w))
+                            || matches!(self.peek_at(1), Tok::Punct("::" | "."))) =>
                 {
-                    let name = self.feature_path()?;
-                    el.refs.push(Reference {
-                        role: RefRole::Target,
-                        name,
-                    });
+                    self.end(el)?;
+                }
+                Tok::Ident(w) => {
+                    last_word = w.clone();
+                    self.bump();
                 }
                 _ => {
                     self.bump();
@@ -1140,18 +1317,202 @@ impl Parser {
         }
     }
 
+    /// `accept name : Type`: the payload parameter the accept declares.
+    fn accept_payload(&mut self, el: &mut Element) -> PResult<()> {
+        if matches!(self.peek(), Tok::Ident(_) | Tok::Quoted(_))
+            && matches!(self.peek_at(1), Tok::Punct(":"))
+        {
+            let span = self.span();
+            let mut p = Element::new(Kind::Usage("item".into()), span);
+            p.name = Some(self.ident()?);
+            self.bump();
+            let name = self.qname()?;
+            p.refs.push(Reference {
+                role: RefRole::Typing,
+                name,
+            });
+            el.members.push(p);
+        }
+        Ok(())
+    }
+
+    /// An expression inside a statement, kept as an expression member so the
+    /// names in it are checked: `accept when expr`, `transition ... if guard`.
+    fn condition(&mut self, el: &mut Element) -> PResult<()> {
+        let span = self.span();
+        let mut cond = Element::new(Kind::Relationship("expression".into()), span);
+        cond.value = Some(Box::new(self.expr()?));
+        el.members.push(cond);
+        Ok(())
+    }
+
+    fn is_transition(&self, el: &Element) -> bool {
+        matches!(&el.kind, Kind::Usage(k) | Kind::Relationship(k) if k == "transition")
+    }
+
+    /// One connector end or statement target: a feature path, or a declared
+    /// end `name ::> path` or `name references path`, which also becomes an
+    /// end member of the element.
+    fn end(&mut self, el: &mut Element) -> PResult<()> {
+        let declared =
+            matches!(self.peek_at(1), Tok::Punct("::>")) || self.is_kw_at(1, "references");
+        let span = self.span();
+        let end_name = if declared {
+            let n = self.ident()?;
+            self.bump();
+            Some(n)
+        } else {
+            None
+        };
+        let name = self.feature_path()?;
+        if let Some(n) = end_name {
+            let mut end = Element::new(Kind::Usage("end".into()), span);
+            end.name = Some(n);
+            end.prefixes.push("end".into());
+            end.refs.push(Reference {
+                role: RefRole::Subsetting,
+                name: name.clone(),
+            });
+            el.members.push(end);
+        }
+        el.refs.push(Reference {
+            role: RefRole::Target,
+            name,
+        });
+        Ok(())
+    }
+
+    /// `( end, end, ... )` after `connect`.
+    fn end_list(&mut self, el: &mut Element) -> PResult<()> {
+        self.expect_punct("(")?;
+        loop {
+            if self.is_punct("[") {
+                self.balanced("[", "]")?;
+            }
+            if matches!(self.peek(), Tok::Ident(_) | Tok::Quoted(_)) {
+                self.end(el)?;
+            }
+            if self.is_punct("[") {
+                self.balanced("[", "]")?;
+            }
+            if !self.eat_punct(",") {
+                break;
+            }
+        }
+        self.expect_punct(")")?;
+        Ok(())
+    }
+
+    /// A kind word at offset `n`, past any visibility or prefix words, so a
+    /// usage declaration starts there.
+    fn declaration_follows(&self, n: usize) -> bool {
+        let mut i = n;
+        loop {
+            match self.peek_at(i) {
+                Tok::Ident(w) if self.is_kind_word(w) => return true,
+                Tok::Ident(w)
+                    if VISIBILITY.contains(&w.as_str()) || PREFIXES.contains(&w.as_str()) =>
+                {
+                    i = i.saturating_add(1);
+                }
+                _ => return false,
+            }
+        }
+    }
+
     /// A statement led by a relationship keyword. Its tokens are consumed up
     /// to the body or the semicolon. Qualified names inside become targets.
     fn relationship(&mut self, parent_kind: Option<&str>) -> PResult<Element> {
         let span = self.span();
+        if let Tok::Ident(w) = self.peek() {
+            if STATEMENT_PREFIXES.contains(&w.as_str()) && self.declaration_follows(1) {
+                let word = w.clone();
+                self.bump();
+                let mut u = self.member(parent_kind)?;
+                u.prefixes.insert(0, word);
+                return Ok(u);
+            }
+        }
         let word = self.ident()?;
         let mut el = Element::new(Kind::Relationship(word.clone()), span);
+        match word.as_str() {
+            // `for x in expr { ... }`: the loop variable is a member.
+            "for"
+                if matches!(self.peek(), Tok::Ident(_) | Tok::Quoted(_))
+                    && (self.is_kw_at(1, "in") || matches!(self.peek_at(1), Tok::Punct(":"))) =>
+            {
+                let var_span = self.span();
+                let mut var = Element::new(Kind::Usage("attribute".into()), var_span);
+                var.name = Some(self.ident()?);
+                if self.eat_punct(":") {
+                    let name = self.qname()?;
+                    var.refs.push(Reference {
+                        role: RefRole::Typing,
+                        name,
+                    });
+                }
+                if !self.eat_kw("in") {
+                    return Err(self.err(format!("expected \"in\", found {}", self.describe())));
+                }
+                el.members.push(var);
+                el.value = Some(Box::new(self.expr()?));
+            }
+            // `while expr { ... }`, `until expr;`: the condition.
+            "while" | "until" if !self.is_punct("{") => {
+                el.value = Some(Box::new(self.expr()?));
+            }
+            // `if expr { ... } else { ... }`, `if expr action a; else action b;`.
+            "if" => {
+                el.value = Some(Box::new(self.expr()?));
+                loop {
+                    if self.is_punct("{") {
+                        self.body(&mut el, Some("action"))?;
+                    } else if self.declaration_follows(0) {
+                        let m = self.member(Some("action"))?;
+                        el.members.push(m);
+                    }
+                    if !self.eat_kw("else") {
+                        break;
+                    }
+                }
+                self.eat_punct(";");
+                return Ok(el);
+            }
+            // `assign target := expr;`
+            "assign" => {
+                el.shorthand = Some(word.clone());
+                let name = self.feature_path()?;
+                el.refs.push(Reference {
+                    role: RefRole::Target,
+                    name,
+                });
+                self.expect_punct(":=")?;
+                el.value = Some(Box::new(self.expr()?));
+                self.eat_punct(";");
+                return Ok(el);
+            }
+            // `send expr via p to q;`
+            "send" => {
+                el.shorthand = Some(word.clone());
+                if !self.is_kw("via") && !self.is_kw("to") && !self.is_punct(";") {
+                    el.value = Some(Box::new(self.expr()?));
+                }
+            }
+            // `accept x : T via p;`, `accept when expr;`
+            "accept" => {
+                el.shorthand = Some(word.clone());
+                self.accept_payload(&mut el)?;
+            }
+            _ => {}
+        }
         self.scan_targets(&mut el)?;
         // An expression such as `if a ? b else c` may end at the closing brace.
         if self.is_punct("}") {
             return Ok(el);
         }
-        let body_kind = if EXPRESSION_BODIES.contains(&word.as_str()) {
+        let body_kind = if EXPRESSION_BODIES.contains(&word.as_str())
+            || CONTROL_BODIES.contains(&word.as_str())
+        {
             Some(word.as_str())
         } else {
             parent_kind
@@ -1162,55 +1523,342 @@ impl Parser {
 
     fn expression_statement(&mut self) -> PResult<Element> {
         let span = self.span();
-        let el = Element::new(Kind::Relationship("expression".into()), span);
+        let mut el = Element::new(Kind::Relationship("expression".into()), span);
+        el.value = Some(Box::new(self.expr()?));
+        self.eat_punct(";");
+        Ok(el)
+    }
+
+    // ------------------------------------------------------------------
+    // Expressions: the KerML expression grammar by precedence climbing.
+
+    /// `ConditionalExpression`: `if c ? a else b`, or a binary expression.
+    fn expr(&mut self) -> PResult<Expr> {
+        if self.is_kw("if") {
+            self.bump();
+            let c = self.expr_bp(1)?;
+            self.expect_punct("?")?;
+            let a = self.expr()?;
+            if !self.eat_kw("else") {
+                return Err(self.err(format!("expected \"else\", found {}", self.describe())));
+            }
+            let b = self.expr()?;
+            return Ok(Expr::Conditional(Box::new(c), Box::new(a), Box::new(b)));
+        }
+        self.expr_bp(1)
+    }
+
+    /// The binding power of the infix or postfix operator at the cursor:
+    /// left power, right power, and whether it is a classification test.
+    fn infix(&self) -> Option<(String, u8, u8, bool)> {
+        let (op, l, r, classify) = match self.peek() {
+            Tok::Punct("??") => ("??", 1, 2, false),
+            Tok::Ident(w) if w == "implies" => ("implies", 2, 3, false),
+            Tok::Punct("|") => ("|", 3, 4, false),
+            Tok::Ident(w) if w == "or" => ("or", 3, 4, false),
+            Tok::Ident(w) if w == "xor" => ("xor", 4, 5, false),
+            Tok::Punct("&") => ("&", 5, 6, false),
+            Tok::Ident(w) if w == "and" => ("and", 5, 6, false),
+            Tok::Punct("==") => ("==", 6, 7, false),
+            Tok::Punct("!=") => ("!=", 6, 7, false),
+            Tok::Punct("===") => ("===", 6, 7, false),
+            Tok::Punct("!==") => ("!==", 6, 7, false),
+            Tok::Ident(w) if w == "istype" => ("istype", 7, 8, true),
+            Tok::Ident(w) if w == "hastype" => ("hastype", 7, 8, true),
+            Tok::Punct("@") => ("@", 7, 8, true),
+            Tok::Punct("@@") => ("@@", 7, 8, true),
+            Tok::Ident(w) if w == "as" => ("as", 7, 8, true),
+            Tok::Ident(w) if w == "meta" => ("meta", 7, 8, true),
+            Tok::Punct("<") => ("<", 8, 9, false),
+            Tok::Punct(">") => (">", 8, 9, false),
+            Tok::Punct("<=") => ("<=", 8, 9, false),
+            Tok::Punct(">=") => (">=", 8, 9, false),
+            Tok::Punct("..") => ("..", 9, 10, false),
+            Tok::Punct("+") => ("+", 10, 11, false),
+            Tok::Punct("-") => ("-", 10, 11, false),
+            Tok::Punct("*") => ("*", 11, 12, false),
+            Tok::Punct("/") => ("/", 11, 12, false),
+            Tok::Punct("%") => ("%", 11, 12, false),
+            Tok::Punct("**") => ("**", 12, 12, false),
+            Tok::Punct("^") => ("^", 12, 12, false),
+            _ => return None,
+        };
+        Some((op.to_string(), l, r, classify))
+    }
+
+    fn expr_bp(&mut self, min_bp: u8) -> PResult<Expr> {
+        let mut lhs = self.unary()?;
+        while let Some((op, lbp, rbp, classify)) = self.infix() {
+            if lbp < min_bp {
+                break;
+            }
+            self.bump();
+            if classify {
+                let ty = self.qname()?;
+                lhs = Expr::Classify(op, Some(Box::new(lhs)), ty);
+                continue;
+            }
+            let rhs = self.expr_bp(rbp)?;
+            lhs = Expr::Binary(op, Box::new(lhs), Box::new(rhs));
+        }
+        Ok(lhs)
+    }
+
+    /// `UnaryExpression` and `ExtentExpression`.
+    fn unary(&mut self) -> PResult<Expr> {
+        let op = match self.peek() {
+            Tok::Punct("+") => Some("+"),
+            Tok::Punct("-") => Some("-"),
+            Tok::Punct("~") => Some("~"),
+            Tok::Ident(w) if w == "not" => Some("not"),
+            _ => None,
+        };
+        if let Some(op) = op {
+            self.bump();
+            let operand = self.unary()?;
+            return Ok(Expr::Unary(op.to_string(), Box::new(operand)));
+        }
+        if self.is_kw("all") && matches!(self.peek_at(1), Tok::Ident(_) | Tok::Quoted(_)) {
+            self.bump();
+            return Ok(Expr::All(self.qname()?));
+        }
+        // A classification test on the self reference: `istype T`, `@ T`.
+        if let Some((op, _, _, true)) = self.infix() {
+            self.bump();
+            return Ok(Expr::Classify(op, None, self.qname()?));
+        }
+        self.primary()
+    }
+
+    /// `PrimaryExpression`: a base expression and its postfix operators.
+    fn primary(&mut self) -> PResult<Expr> {
+        let mut e = self.base()?;
         loop {
-            self.expression_until_body()?;
-            if self.is_punct("{") {
-                self.balanced("{", "}")?;
+            match self.peek() {
+                Tok::Punct(".") => match self.peek_at(1) {
+                    Tok::Punct("{") => {
+                        self.bump();
+                        let body = self.body_expression()?;
+                        e = Expr::Collect(Box::new(e), body);
+                    }
+                    Tok::Ident(w) if w == "metadata" => {
+                        if let Expr::Ref(q) = e {
+                            self.bump();
+                            self.bump();
+                            e = Expr::Metadata(q);
+                        } else {
+                            return Err(self.err("`.metadata` needs an element reference".into()));
+                        }
+                    }
+                    Tok::Ident(_) | Tok::Quoted(_) => {
+                        self.bump();
+                        let seg = self.ident()?;
+                        match e {
+                            Expr::Ref(mut q) => {
+                                q.chain.push(seg);
+                                e = Expr::Ref(q);
+                            }
+                            other => {
+                                let span = self.span();
+                                e = Expr::Chain(
+                                    Box::new(other),
+                                    QName {
+                                        parts: vec![seg],
+                                        chain: Vec::new(),
+                                        span,
+                                    },
+                                );
+                            }
+                        }
+                    }
+                    _ => break,
+                },
+                Tok::Punct(".?") => {
+                    self.bump();
+                    let body = self.body_expression()?;
+                    e = Expr::Select(Box::new(e), body);
+                }
+                Tok::Punct("(") => match e {
+                    Expr::Ref(q) => {
+                        let args = self.arguments()?;
+                        e = Expr::Invoke(q, args);
+                    }
+                    other => {
+                        e = other;
+                        break;
+                    }
+                },
+                Tok::Punct("#") if matches!(self.peek_at(1), Tok::Punct("(")) => {
+                    self.bump();
+                    self.bump();
+                    let i = self.sequence()?;
+                    self.expect_punct(")")?;
+                    e = Expr::Index(Box::new(e), Box::new(i));
+                }
+                Tok::Punct("[") => {
+                    self.bump();
+                    let i = self.sequence()?;
+                    self.expect_punct("]")?;
+                    e = Expr::Bracket(Box::new(e), Box::new(i));
+                }
+                Tok::Punct("->") => {
+                    self.bump();
+                    let f = self.qname()?;
+                    let arg = if self.is_punct("{") {
+                        ArrowArg::Body(self.body_expression()?)
+                    } else if self.is_punct("(") {
+                        ArrowArg::Args(self.arguments()?)
+                    } else if matches!(self.peek(), Tok::Ident(_) | Tok::Quoted(_)) {
+                        ArrowArg::Function(self.qname()?)
+                    } else {
+                        return Err(self.err(format!(
+                            "expected a body, arguments or a function after \"->\", found {}",
+                            self.describe()
+                        )));
+                    };
+                    e = Expr::Arrow(Box::new(e), f, arg);
+                }
+                _ => break,
+            }
+        }
+        Ok(e)
+    }
+
+    /// `BaseExpression`.
+    fn base(&mut self) -> PResult<Expr> {
+        match self.peek().clone() {
+            Tok::Number(n) => {
+                self.bump();
+                Ok(if n.contains('.') || n.contains('e') {
+                    Expr::Real(n)
+                } else {
+                    Expr::Int(n)
+                })
+            }
+            Tok::Punct(".") if matches!(self.peek_at(1), Tok::Number(_)) => {
+                self.bump();
+                let n = match self.bump().tok {
+                    Tok::Number(n) => n,
+                    _ => String::new(),
+                };
+                Ok(Expr::Real(format!("0.{n}")))
+            }
+            Tok::Str(s) => {
+                self.bump();
+                Ok(Expr::Str(s))
+            }
+            Tok::Punct("*") => {
+                self.bump();
+                Ok(Expr::Infinity)
+            }
+            Tok::Punct("(") => {
+                self.bump();
+                if self.eat_punct(")") {
+                    return Ok(Expr::Null);
+                }
+                let e = self.sequence()?;
+                self.expect_punct(")")?;
+                Ok(e)
+            }
+            Tok::Punct("{") => Ok(Expr::Body(self.body_expression()?)),
+            Tok::Ident(w) => match w.as_str() {
+                "null" => {
+                    self.bump();
+                    Ok(Expr::Null)
+                }
+                "true" => {
+                    self.bump();
+                    Ok(Expr::Bool(true))
+                }
+                "false" => {
+                    self.bump();
+                    Ok(Expr::Bool(false))
+                }
+                "new" => {
+                    self.bump();
+                    let t = self.qname()?;
+                    let args = self.arguments()?;
+                    Ok(Expr::New(t, args))
+                }
+                "if" | "else" | "implies" | "or" | "xor" | "and" | "istype" | "hastype" | "as"
+                | "meta" | "in" | "then" => {
+                    Err(self.err(format!("unexpected {} in an expression", self.describe())))
+                }
+                _ => self.reference(),
+            },
+            Tok::Quoted(_) | Tok::Punct("$") => self.reference(),
+            _ => Err(self.err(format!("expected an expression, found {}", self.describe()))),
+        }
+    }
+
+    /// A feature reference or an invocation.
+    fn reference(&mut self) -> PResult<Expr> {
+        let q = self.qname()?;
+        if self.is_punct("(") {
+            let args = self.arguments()?;
+            return Ok(Expr::Invoke(q, args));
+        }
+        Ok(Expr::Ref(q))
+    }
+
+    /// `( args )` with positional or named arguments.
+    fn arguments(&mut self) -> PResult<Vec<Arg>> {
+        self.expect_punct("(")?;
+        let mut args = Vec::new();
+        if self.eat_punct(")") {
+            return Ok(args);
+        }
+        loop {
+            let named = matches!(self.peek(), Tok::Ident(_) | Tok::Quoted(_))
+                && matches!(self.peek_at(1), Tok::Punct("="));
+            if named {
+                let name = self.ident()?;
+                self.bump();
+                args.push(Arg::Named(name, self.expr()?));
+            } else {
+                args.push(Arg::Positional(self.expr()?));
+            }
+            if self.eat_punct(",") {
+                if self.is_punct(")") {
+                    break;
+                }
                 continue;
             }
             break;
         }
-        if self.is_punct(";") {
-            self.bump();
-        }
-        Ok(el)
+        self.expect_punct(")")?;
+        Ok(args)
     }
 
-    /// Consume an expression up to `;`, `{` or `}` at depth zero. A `{` that
-    /// follows a collection operator such as `->select` belongs to the
-    /// expression.
-    fn expression_until_body(&mut self) -> PResult<()> {
-        let mut depth = 0usize;
-        let mut prev_arrow_op = false;
-        loop {
-            if matches!(self.peek(), Tok::Punct("{")) && depth == 0 && prev_arrow_op {
-                self.balanced("{", "}")?;
-                prev_arrow_op = false;
-                continue;
-            }
-            prev_arrow_op = (matches!(self.peek(), Tok::Ident(_) | Tok::Quoted(_))
-                && matches!(self.prev(), Some(Tok::Punct("->"))))
-                || matches!(self.peek(), Tok::Punct(".") | Tok::Punct(".?"));
-            match self.peek() {
-                Tok::Eof => return Err(self.err("unexpected end of file in an expression".into())),
-                Tok::Punct(";") | Tok::Punct("{") | Tok::Punct("}") if depth == 0 => return Ok(()),
-                Tok::Punct("(") | Tok::Punct("[") | Tok::Punct("{") => {
-                    depth = depth.saturating_add(1);
-                    self.bump();
-                }
-                Tok::Punct(")") | Tok::Punct("]") | Tok::Punct("}") => {
-                    if depth == 0 {
-                        return Err(self.err(format!("unbalanced {}", self.describe())));
-                    }
-                    depth = depth.saturating_sub(1);
-                    self.bump();
-                }
-                _ => {
-                    self.bump();
-                }
-            }
+    /// `SequenceExpression`: one expression, or several joined by `,`.
+    fn sequence(&mut self) -> PResult<Expr> {
+        let first = self.expr()?;
+        if !self.is_punct(",") {
+            return Ok(first);
         }
+        let mut items = vec![first];
+        while self.eat_punct(",") {
+            if matches!(self.peek(), Tok::Punct(")" | "]")) {
+                break;
+            }
+            items.push(self.expr()?);
+        }
+        Ok(Expr::Sequence(items))
+    }
+
+    /// `{ in a; in b : T; result }`: members, then a result expression.
+    fn body_expression(&mut self) -> PResult<Body> {
+        let span = self.span();
+        let mut holder = Element::new(Kind::Usage("expr".into()), span);
+        self.body(&mut holder, Some("expr"))?;
+        let mut members = holder.members;
+        let result = match members.last() {
+            Some(m) if m.kind == Kind::Relationship("expression".into()) && m.value.is_some() => {
+                members.pop().and_then(|m| m.value)
+            }
+            _ => None,
+        };
+        Ok(Body { members, result })
     }
 
     /// Consume a bracketed group from its opening token to its matching

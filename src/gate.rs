@@ -7,6 +7,7 @@
 use crate::ast::{Element, Kind, Model};
 use crate::parser::parse_file;
 use crate::resolve;
+use crate::stdlib;
 use std::collections::HashMap;
 use std::path::Path;
 use std::process::Command;
@@ -52,7 +53,43 @@ pub fn worktree_sources(root: &Path, dirs: &[String]) -> Result<Vec<Source>, Str
     Ok(sources)
 }
 
+/// Every `.sysml` and `.kerml` file under each path, a file or a directory,
+/// with paths relative to `root`.
+pub fn sources_under(root: &Path, paths: &[String]) -> Result<Vec<Source>, String> {
+    let mut sources = Vec::new();
+    for p in paths {
+        let p = root.join(p);
+        if p.is_dir() {
+            collect_ext(&p, root, &["sysml", "kerml"], &mut sources)?;
+        } else {
+            let text = std::fs::read_to_string(&p).map_err(|e| format!("{}: {e}", p.display()))?;
+            sources.push(Source {
+                path: relative(&p, root),
+                text,
+            });
+        }
+    }
+    sources.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok(sources)
+}
+
+fn relative(p: &Path, root: &Path) -> String {
+    p.strip_prefix(root)
+        .unwrap_or(p)
+        .to_string_lossy()
+        .replace('\\', "/")
+}
+
 fn collect(dir: &Path, root: &Path, out: &mut Vec<Source>) -> Result<(), String> {
+    collect_ext(dir, root, &["sysml"], out)
+}
+
+fn collect_ext(
+    dir: &Path,
+    root: &Path,
+    exts: &[&str],
+    out: &mut Vec<Source>,
+) -> Result<(), String> {
     let entries = match std::fs::read_dir(dir) {
         Ok(e) => e,
         Err(_) => return Ok(()),
@@ -61,8 +98,11 @@ fn collect(dir: &Path, root: &Path, out: &mut Vec<Source>) -> Result<(), String>
         let e = e.map_err(|e| e.to_string())?;
         let p = e.path();
         if p.is_dir() {
-            collect(&p, root, out)?;
-        } else if p.extension().map(|x| x == "sysml").unwrap_or(false) {
+            if p.file_name().is_some_and(|n| n == ".git") {
+                continue;
+            }
+            collect_ext(&p, root, exts, out)?;
+        } else if p.extension().is_some_and(|x| exts.iter().any(|e| x == *e)) {
             let text = std::fs::read_to_string(&p).map_err(|e| format!("{}: {e}", p.display()))?;
             let rel = p
                 .strip_prefix(root)
@@ -93,7 +133,10 @@ pub fn git(root: &Path, args: &[&str]) -> Result<String, String> {
 }
 
 /// Run every check. `staged_diffs` pairs an append-only path with its staged
-/// diff. Returns the fault lines.
+/// diff. The standard library packages the sources name are loaded from the
+/// embedded copy, so a name such as `ScalarValues::Real` resolves for real.
+/// Returns the fault lines.
+#[must_use]
 pub fn run(sources: &[Source], policy: &Policy, staged_diffs: &[(String, String)]) -> Vec<String> {
     let mut faults = Vec::new();
     let mut models = Vec::new();
@@ -109,7 +152,16 @@ pub fn run(sources: &[Source], policy: &Policy, staged_diffs: &[(String, String)
 
     faults.extend(check_homes(&models, policy));
     faults.extend(check_root_names(&models));
-    faults.extend(resolve::check(&models).iter().map(|u| u.to_string()));
+    let n = models.len();
+    match stdlib::load(&stdlib::roots_needed(&models)) {
+        Ok(lib) => models.extend(lib),
+        Err(e) => return vec![e],
+    }
+    faults.extend(
+        resolve::check_names(&models, n, policy.expressions.names)
+            .iter()
+            .map(ToString::to_string),
+    );
     faults.extend(checks::run(&models, policy));
     for (path, diff) in staged_diffs {
         faults.extend(check_append_only(path, diff));
@@ -194,6 +246,7 @@ fn check_root_names(models: &[Model]) -> Vec<String> {
 
 /// A staged diff of an append-only file may add lines only. The closing
 /// brace of the package may move.
+#[must_use]
 pub fn check_append_only(path: &str, diff: &str) -> Vec<String> {
     let mut faults = Vec::new();
     for line in diff.lines() {

@@ -15,9 +15,10 @@ fn main() -> ExitCode {
         }
         Some("parse") => parse(args.get(1..).unwrap_or(&[])),
         Some("check") => check(args.get(1..).unwrap_or(&[])),
+        Some("resolve") => resolve(args.get(1..).unwrap_or(&[])),
         _ => {
             eprintln!(
-                "usage:\n  scanml parse <file.sysml>...\n  scanml check [--staged] [--root <dir>] [--policy <file>]\n  scanml version"
+                "usage:\n  scanml parse <file.sysml>...\n  scanml resolve [--no-stdlib] <file or dir>...\n  scanml check [--staged] [--root <dir>] [--policy <file>]\n  scanml version"
             );
             ExitCode::from(2)
         }
@@ -173,6 +174,57 @@ fn check(args: &[String]) -> ExitCode {
         eprintln!("{} fault(s)", faults.len());
         ExitCode::FAILURE
     }
+}
+
+/// Parse every file under the paths, as one model set, and print every name
+/// that resolves to nothing.
+fn resolve(args: &[String]) -> ExitCode {
+    let root = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let with_stdlib = !args.iter().any(|a| a == "--no-stdlib");
+    let paths: Vec<String> = args
+        .iter()
+        .filter(|a| *a != "--no-stdlib")
+        .cloned()
+        .collect();
+    let sources = match gate::sources_under(&root, &paths) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(2);
+        }
+    };
+    let mut models = Vec::new();
+    let mut code = ExitCode::SUCCESS;
+    for s in &sources {
+        match scanml::parse_file(&s.path, &s.text) {
+            Ok(m) => models.push(m),
+            Err(e) => {
+                eprintln!("{}:{e}", s.path);
+                code = ExitCode::FAILURE;
+            }
+        }
+    }
+    let n = models.len();
+    if with_stdlib {
+        match scanml::stdlib::load(&scanml::stdlib::roots_needed(&models)) {
+            Ok(lib) => models.extend(lib),
+            Err(e) => {
+                eprintln!("{e}");
+                return ExitCode::from(2);
+            }
+        }
+    }
+    let unresolved = scanml::resolve::check_scoped(&models, n);
+    for u in &unresolved {
+        eprintln!("{u}");
+    }
+    if unresolved.is_empty() {
+        println!("ok: {n} files");
+    } else {
+        eprintln!("{} unresolved in {n} files", unresolved.len());
+        code = ExitCode::FAILURE;
+    }
+    code
 }
 
 fn repo_root() -> PathBuf {

@@ -1,5 +1,8 @@
 //! The syntax tree the parser builds. One `Element` per definition, usage,
-//! package, import or relationship statement. Expressions are kept as text.
+//! package, import or relationship statement. A value or an expression
+//! statement carries an `Expr`.
+
+use crate::expr::Expr;
 
 /// A position in a file: line and column, both from 1.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,6 +27,7 @@ pub struct QName {
 
 impl QName {
     /// The name joined with `::`, then the chain joined with `.`.
+    #[must_use]
     pub fn text(&self) -> String {
         let mut s = self.parts.join("::");
         for c in &self.chain {
@@ -34,7 +38,7 @@ impl QName {
     }
     /// The last segment.
     pub fn last(&self) -> &str {
-        self.parts.last().map(String::as_str).unwrap_or("")
+        self.parts.last().map_or("", String::as_str)
     }
 }
 
@@ -94,6 +98,12 @@ pub struct Element {
     pub prefixes: Vec<String>,
     /// The declared name, when there is one.
     pub name: Option<String>,
+    /// The short name in `<...>`, when written. A second name of the
+    /// same element.
+    pub short_name: Option<String>,
+    /// An action shorthand word after the name, such as `send` in
+    /// `action snd send ...`, which types the action by a library action.
+    pub shorthand: Option<String>,
     /// Where the element starts.
     pub span: Span,
     /// Every name the element refers to.
@@ -106,30 +116,39 @@ pub struct Element {
     pub import_scope: String,
     /// `public`, `private` or `protected`, when written.
     pub visibility: Option<String>,
+    /// The feature value after `=`, `:=` or `default`, or the expression of
+    /// an expression statement.
+    pub value: Option<Box<Expr>>,
 }
 
 impl Element {
     /// An element of `kind` at `span` with nothing else set.
+    #[must_use]
     pub fn new(kind: Kind, span: Span) -> Self {
         Element {
             kind,
             prefixes: Vec::new(),
             name: None,
+            short_name: None,
+            shorthand: None,
             span,
             refs: Vec::new(),
             members: Vec::new(),
             has_body: false,
             import_scope: String::new(),
             visibility: None,
+            value: None,
         }
     }
 
     /// Whether the element is a definition.
+    #[must_use]
     pub fn is_definition(&self) -> bool {
         matches!(self.kind, Kind::Definition(_))
     }
 
     /// Whether the element is a package of either kind.
+    #[must_use]
     pub fn is_package(&self) -> bool {
         matches!(self.kind, Kind::Package | Kind::LibraryPackage)
     }

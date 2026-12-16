@@ -67,7 +67,7 @@ fn gate_resolves_names_across_files() {
         "model/b.sysml",
         "package B { import A::*; part p : P; part q : A::P; }",
     );
-    assert!(gate::run(&[lib, model], &policy(), &[]).is_empty());
+    assert_eq!(gate::run(&[lib, model], &policy(), &[]), [] as [String; 0]);
 }
 
 #[test]
@@ -114,7 +114,7 @@ fn gate_refuses_a_removed_decision_line() {
     let diff = "--- a/model/decisions.sysml\n+++ b/model/decisions.sysml\n@@ -3 +3 @@\n-    decision d1;\n+    decision d2;\n";
     assert_eq!(gate::check_append_only("d.sysml", diff).len(), 1);
     let add = "+++ b\n@@\n+    decision d2;\n-}\n+}\n";
-    assert!(gate::check_append_only("d.sysml", add).is_empty());
+    assert_eq!(gate::check_append_only("d.sysml", add), [] as [String; 0]);
 }
 
 #[test]

@@ -147,7 +147,7 @@ fn mutated_models_never_panic() {
     let chars: Vec<char> = good.chars().collect();
     for _ in 0..1500 {
         let mut m = chars.clone();
-        for _ in 0..1 + rng.below(4) {
+        for _ in 0..=rng.below(4) {
             let i = rng.below(m.len());
             match rng.below(3) {
                 0 => {

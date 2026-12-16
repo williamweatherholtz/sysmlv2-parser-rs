@@ -8,7 +8,7 @@
     clippy::missing_panics_doc
 )]
 
-//! Every file of the official SysML v2 release corpus parses. Run
+//! Every file of the official `SysML` v2 release corpus parses. Run
 //! `scripts/corpus.sh` first, or point `SYSML_CORPUS` at a checkout.
 
 use std::path::{Path, PathBuf};
@@ -32,11 +32,11 @@ fn collect(dir: &Path, ext: &str, out: &mut Vec<PathBuf>) {
     for e in entries.flatten() {
         let p = e.path();
         if p.is_dir() {
-            if p.file_name().map(|n| n == ".git").unwrap_or(false) {
+            if p.file_name().is_some_and(|n| n == ".git") {
                 continue;
             }
             collect(&p, ext, out);
-        } else if p.extension().map(|x| x == ext).unwrap_or(false) {
+        } else if p.extension().is_some_and(|x| x == ext) {
             out.push(p);
         }
     }
@@ -86,4 +86,66 @@ fn every_sysml_file_of_the_release_corpus_parses() {
 #[test]
 fn every_kerml_file_of_the_release_corpus_parses() {
     parse_all("kerml", KERML_FILES);
+}
+
+/// Parse every `.sysml` and `.kerml` file under `dirs` into one model set.
+fn models_under(dir: &Path, dirs: &[PathBuf]) -> Vec<scanml::ast::Model> {
+    let mut files = Vec::new();
+    for d in dirs {
+        collect(d, "sysml", &mut files);
+        collect(d, "kerml", &mut files);
+    }
+    files.sort();
+    files
+        .iter()
+        .map(|f| {
+            let text = std::fs::read_to_string(f).unwrap_or_default();
+            let rel = f
+                .strip_prefix(dir)
+                .unwrap_or(f)
+                .to_string_lossy()
+                .replace('\\', "/");
+            scanml::parse_file(&rel, &text).expect("the parse test covers syntax")
+        })
+        .collect()
+}
+
+/// The units the corpus resolves in: the library on its own, each example
+/// folder with the library, and the training and validation sets, each as
+/// one project with the library. Every typing, specialization, import and
+/// connector end resolves to a declared element.
+#[test]
+fn every_reference_of_the_release_corpus_resolves() {
+    let dir = corpus_dir();
+    let lib = dir.join("sysml.library");
+    assert!(lib.is_dir(), "corpus not found at {}", dir.display());
+    let library = models_under(&dir, &[lib]);
+    let mut units: Vec<Vec<PathBuf>> = vec![vec![]];
+    for group in ["sysml/src/examples", "kerml/src/examples"] {
+        let Ok(entries) = std::fs::read_dir(dir.join(group)) else {
+            continue;
+        };
+        for e in entries.flatten() {
+            if e.path().is_dir() {
+                units.push(vec![e.path()]);
+            }
+        }
+    }
+    units.push(vec![dir.join("sysml/src/training")]);
+    units.push(vec![dir.join("sysml/src/validation")]);
+    assert!(units.len() > 20, "the corpus layout changed");
+    let mut failures = Vec::new();
+    for unit in &units {
+        let mut models = library.clone();
+        models.extend(models_under(&dir, unit));
+        for u in scanml::resolve::check(&models) {
+            failures.push(u.to_string());
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{} unresolved references:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
 }

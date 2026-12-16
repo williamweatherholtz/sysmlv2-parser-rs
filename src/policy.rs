@@ -1,4 +1,4 @@
-//! The policy a repository declares over the SysML v2 standard: which
+//! The policy a repository declares over the `SysML` v2 standard: which
 //! directories hold what, which element kinds content may use, whether
 //! metadata is allowed, and which connection types are approved edges.
 //!
@@ -23,9 +23,43 @@ pub struct Policy {
     /// Rules over connections in content.
     #[serde(default)]
     pub connections: ConnectionRules,
+    /// Rules over expressions in content: values, constraints, guards.
+    #[serde(default)]
+    pub expressions: ExpressionRules,
     /// The approved edges: `[[connection]]` tables.
     #[serde(default, rename = "connection")]
     pub approved: Vec<ApprovedConnection>,
+}
+
+/// Rules over expressions in content.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExpressionRules {
+    /// Every name inside an expression must resolve to a declared feature,
+    /// a body local, or a standard library element.
+    #[serde(default = "yes")]
+    pub names: bool,
+    /// Operators content may use, as written: `+`, `and`, `..`, `istype`,
+    /// `if`, `->`, `.{`, `.?{`, `#`, `[`, `new`, `all`, `{`. Empty allows all.
+    #[serde(default)]
+    pub operators: Vec<String>,
+    /// Functions content may invoke, by written or qualified name. Empty allows all.
+    #[serde(default)]
+    pub functions: Vec<String>,
+    /// The deepest expression tree allowed. 0 allows any depth.
+    #[serde(default)]
+    pub max_depth: usize,
+}
+
+impl Default for ExpressionRules {
+    fn default() -> Self {
+        ExpressionRules {
+            names: true,
+            operators: vec![],
+            functions: vec![],
+            max_depth: 0,
+        }
+    }
 }
 
 /// Which directories hold what.
@@ -142,6 +176,7 @@ impl Policy {
     }
 
     /// The approved connection whose definition is `def`, by qualified name.
+    #[must_use]
     pub fn approved(&self, def: &str) -> Option<&ApprovedConnection> {
         self.approved.iter().find(|a| a.def == def)
     }

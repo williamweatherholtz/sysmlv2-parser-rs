@@ -1,4 +1,4 @@
-//! Tokens of the SysML v2 textual notation. Line notes `//` and multiline
+//! Tokens of the `SysML` v2 textual notation. Line notes `//` and multiline
 //! notes `//* ... */` are dropped. Block comments `/* ... */` are kept,
 //! because `doc` and `comment` carry them.
 //!
@@ -47,9 +47,9 @@ pub struct LexError {
 }
 
 const PUNCT: &[&str] = &[
-    "::>", ":>>", "::", ":>", ":=", "->", "=>", "==", "!=", "<=", ">=", "..", "**", "&&", "||",
-    "??", ".?", "{", "}", "(", ")", "[", "]", ";", ",", ":", "=", "<", ">", "+", "-", "*", "/",
-    "%", "^", "!", "~", "@", "#", "$", ".", "?", "|", "&",
+    "===", "!==", "::>", ":>>", "::", ":>", ":=", "->", "=>", "==", "!=", "<=", ">=", "..", "**",
+    "&&", "||", "@@", "??", ".?", "{", "}", "(", ")", "[", "]", ";", ",", ":", "=", "<", ">", "+",
+    "-", "*", "/", "%", "^", "!", "~", "@", "#", "$", ".", "?", "|", "&",
 ];
 
 struct Cursor<'a> {
@@ -246,12 +246,28 @@ pub fn lex(src: &str) -> Result<Vec<Token>, LexError> {
         }
 
         if c.is_ascii_digit() {
-            let mut s = cur.take_while(|c| c.is_ascii_alphanumeric() || c == '_');
+            let mut s = cur.take_while(|c| c.is_ascii_digit());
             // A decimal fraction, but not the `..` range operator.
-            if cur.here() == Some('.') && cur.at(1).map(|d| d.is_ascii_digit()).unwrap_or(false) {
+            if cur.here() == Some('.') && cur.at(1).is_some_and(|d| d.is_ascii_digit()) {
                 cur.advance();
                 s.push('.');
                 s.push_str(&cur.take_while(|c| c.is_ascii_digit()));
+            }
+            // An exponent: `1e5`, `2.5E-3`.
+            if matches!(cur.here(), Some('e' | 'E')) {
+                let signed = matches!(cur.at(1), Some('+' | '-'));
+                let digit_at = if signed { 2 } else { 1 };
+                if cur.at(digit_at).is_some_and(|d| d.is_ascii_digit()) {
+                    s.push('e');
+                    cur.advance();
+                    if signed {
+                        if let Some(sign) = cur.here() {
+                            s.push(sign);
+                        }
+                        cur.advance();
+                    }
+                    s.push_str(&cur.take_while(|c| c.is_ascii_digit()));
+                }
             }
             out.push(Token {
                 tok: Tok::Number(s),

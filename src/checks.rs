@@ -1,8 +1,9 @@
 //! The policy checks: what content may hold, what a library may define, and
 //! which connections are approved edges.
 
-use crate::ast::{Element, Kind, Model, RefRole};
-use crate::policy::Policy;
+use crate::ast::{Element, Kind, Model, QName, RefRole};
+use crate::expr::{ArrowArg, Expr};
+use crate::policy::{ExpressionRules, Policy};
 use crate::resolve::{visit, Resolver};
 
 fn under(path: &str, dirs: &[String]) -> bool {
@@ -15,6 +16,7 @@ fn at(m: &Model, el: &Element, msg: String) -> String {
 }
 
 /// Run every policy check over the models. Returns the fault lines.
+#[must_use]
 pub fn run(models: &[Model], policy: &Policy) -> Vec<String> {
     let ix = Resolver::build(models);
     let mut faults = Vec::new();
@@ -26,9 +28,103 @@ pub fn run(models: &[Model], policy: &Policy) -> Vec<String> {
         }
         if in_content {
             check_content_element(&ix, policy, m, el, scope, own, &mut faults);
+            if let Some(v) = &el.value {
+                check_expression(&ix, &policy.expressions, m, el, scope, v, &mut faults);
+            }
         }
     });
     faults
+}
+
+/// The operators, functions and depth of one expression against the policy.
+/// Nested bodies are walked here, since their members are not model scopes.
+fn check_expression(
+    ix: &Resolver,
+    rules: &ExpressionRules,
+    m: &Model,
+    el: &Element,
+    scope: Option<usize>,
+    v: &Expr,
+    faults: &mut Vec<String>,
+) {
+    if rules.max_depth > 0 {
+        let depth = v.depth();
+        if depth > rules.max_depth {
+            faults.push(at(
+                m,
+                el,
+                format!(
+                    "expression depth {depth} is over the policy limit of {}",
+                    rules.max_depth
+                ),
+            ));
+        }
+    }
+    if rules.operators.is_empty() && rules.functions.is_empty() {
+        return;
+    }
+    let mut seen_ops: Vec<String> = Vec::new();
+    let mut seen_fns: Vec<&QName> = Vec::new();
+    v.walk(&mut |e| {
+        let op = match e {
+            Expr::Unary(op, _) | Expr::Binary(op, _, _) | Expr::Classify(op, _, _) => {
+                Some(op.clone())
+            }
+            Expr::Conditional(..) => Some("if".into()),
+            Expr::Arrow(_, f, arg) => {
+                seen_fns.push(f);
+                if let ArrowArg::Function(g) = arg {
+                    seen_fns.push(g);
+                }
+                Some("->".into())
+            }
+            Expr::Collect(..) => Some(".{".into()),
+            Expr::Select(..) => Some(".?{".into()),
+            Expr::Index(..) => Some("#".into()),
+            Expr::Bracket(..) => Some("[".into()),
+            Expr::New(..) => Some("new".into()),
+            Expr::All(_) => Some("all".into()),
+            Expr::Body(_) => Some("{".into()),
+            Expr::Invoke(f, _) => {
+                seen_fns.push(f);
+                None
+            }
+            _ => None,
+        };
+        if let Some(op) = op {
+            if !seen_ops.contains(&op) {
+                seen_ops.push(op);
+            }
+        }
+    });
+    if !rules.operators.is_empty() {
+        for op in seen_ops {
+            if !rules.operators.contains(&op) {
+                faults.push(at(
+                    m,
+                    el,
+                    format!("operator {op} is not allowed in content expressions"),
+                ));
+            }
+        }
+    }
+    if !rules.functions.is_empty() {
+        for f in seen_fns {
+            let written = f.text();
+            let resolved = ix.resolve(scope, f).map(|id| ix.path_of(id));
+            let ok = rules
+                .functions
+                .iter()
+                .any(|a| *a == written || Some(a) == resolved.as_ref());
+            if !ok {
+                faults.push(at(
+                    m,
+                    el,
+                    format!("function {written} is not allowed in content expressions"),
+                ));
+            }
+        }
+    }
 }
 
 fn metadata_allowed(
@@ -185,8 +281,7 @@ fn check_connection(
     };
     let approved = policy.approved.iter().find(|a| {
         ix.id_of(&a.def.split("::").map(str::to_string).collect::<Vec<_>>())
-            .map(|id| ix.specializes(def, id))
-            .unwrap_or(false)
+            .is_some_and(|id| ix.specializes(def, id))
     });
     let Some(approved) = approved else {
         faults.push(at(
@@ -229,10 +324,7 @@ fn check_connection(
             ));
             continue;
         };
-        let typed_ok = ix
-            .type_of(f)
-            .map(|ty| ix.specializes(ty, want_id))
-            .unwrap_or(false)
+        let typed_ok = ix.type_of(f).is_some_and(|ty| ix.specializes(ty, want_id))
             || ix.specializes(f, want_id);
         if !typed_ok {
             faults.push(at(
