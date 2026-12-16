@@ -180,6 +180,7 @@ package Decisions {
 |---|---|---|
 | Verified kernel, `verified/` | The bracket matcher returns the first index where nesting depth returns to zero, and always stops. The token cursor never passes the last token. The text position advances one character and keeps line and column consistent. | Verus proves every `ensures`: `cargo verus verify -p scanml-verified`. CI runs it. |
 | Parser | No panic and no infinite loop on any input. | Clippy denies indexing, slicing, unchecked arithmetic, `unwrap`, `expect` and `panic`. A progress guard refuses a body member that consumes no token. `tests/robustness.rs` runs random bytes, token soups, mutated models and deep nesting. |
+| Expressions | Each construct builds the tree the KerML grammar gives it. | `tests/expr.rs` checks the tree of every operator, precedence level, associativity, literal, postfix form, body and error against an S-expression. |
 | Grammar | Accepts the language. | `tests/corpus.rs` parses every file of the release corpus at commit `15e8a465`: 310 `.sysml`, 94 `.kerml`. |
 | Resolver | Finds every declared element the corpus names. | `tests/corpus.rs` resolves every typing, specialization, import, connector end and expression name of the corpus: the library alone, each example folder with the library, and the training and validation sets each as one project with the library. Zero unresolved names. |
 

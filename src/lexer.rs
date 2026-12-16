@@ -258,7 +258,9 @@ pub fn lex(src: &str) -> Result<Vec<Token>, LexError> {
                 let signed = matches!(cur.at(1), Some('+' | '-'));
                 let digit_at = if signed { 2 } else { 1 };
                 if cur.at(digit_at).is_some_and(|d| d.is_ascii_digit()) {
-                    s.push('e');
+                    if let Some(e) = cur.here() {
+                        s.push(e);
+                    }
                     cur.advance();
                     if signed {
                         if let Some(sign) = cur.here() {

@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Expression tests by construct in `tests/expr.rs`: literals, unary, every precedence level and associativity, classification, references and chains, postfix, invocations, collection operations, bodies, conditionals, sequences, constructors, depth, errors with positions, and every position a value may hold.
+- `all T` takes postfix operators. A parenthesized reference is not invoked. A real literal keeps its exponent spelling.
+
 ## 0.2.0
 
 - Expression parser: the KerML expression grammar by precedence climbing, in one pass. Operators, literals with units, feature chains, invocations, collection operations with bodies, conditionals, `new`, indexing, sequences.

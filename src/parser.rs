@@ -1618,10 +1618,6 @@ impl Parser {
             let operand = self.unary()?;
             return Ok(Expr::Unary(op.to_string(), Box::new(operand)));
         }
-        if self.is_kw("all") && matches!(self.peek_at(1), Tok::Ident(_) | Tok::Quoted(_)) {
-            self.bump();
-            return Ok(Expr::All(self.qname()?));
-        }
         // A classification test on the self reference: `istype T`, `@ T`.
         if let Some((op, _, _, true)) = self.infix() {
             self.bump();
@@ -1632,6 +1628,7 @@ impl Parser {
 
     /// `PrimaryExpression`: a base expression and its postfix operators.
     fn primary(&mut self) -> PResult<Expr> {
+        let grouped = self.is_punct("(");
         let mut e = self.base()?;
         loop {
             match self.peek() {
@@ -1679,7 +1676,7 @@ impl Parser {
                     e = Expr::Select(Box::new(e), body);
                 }
                 Tok::Punct("(") => match e {
-                    Expr::Ref(q) => {
+                    Expr::Ref(q) if !grouped => {
                         let args = self.arguments()?;
                         e = Expr::Invoke(q, args);
                     }
@@ -1779,6 +1776,10 @@ impl Parser {
                     let t = self.qname()?;
                     let args = self.arguments()?;
                     Ok(Expr::New(t, args))
+                }
+                "all" if matches!(self.peek_at(1), Tok::Ident(_) | Tok::Quoted(_)) => {
+                    self.bump();
+                    Ok(Expr::All(self.qname()?))
                 }
                 "if" | "else" | "implies" | "or" | "xor" | "and" | "istype" | "hastype" | "as"
                 | "meta" | "in" | "then" => {
