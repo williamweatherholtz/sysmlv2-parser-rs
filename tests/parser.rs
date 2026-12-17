@@ -65,7 +65,7 @@ fn gate_resolves_names_across_files() {
     );
     let model = src(
         "model/b.sysml",
-        "package B { import A::*; part p : P; part q : A::P; }",
+        "package B { private import A::*; part p : P; part q : A::P; }",
     );
     assert_eq!(gate::run(&[lib, model], &policy(), &[]), [] as [String; 0]);
 }
@@ -123,7 +123,7 @@ fn a_feature_chain_resolves_through_types_and_inheritance() {
         "library/a.sysml",
         "library package A { port def P; part def Base { port p : P; } part def Engine :> Base; part def Car { part engine : Engine; } connection def Link { end a : P; end b : P; } }",
     );
-    let model = src("model/b.sysml", "package B { import A::*; part car : Car; part other : Base; connection l : Link connect car.engine.p to other.p; }");
+    let model = src("model/b.sysml", "package B { private import A::*; part car : Car; part other : Base; connection l : Link connect car.engine.p to other.p; }");
     let faults = gate::run(&[lib, model], &policy(), &[]);
     assert!(faults.is_empty(), "{faults:?}");
 }
@@ -131,7 +131,7 @@ fn a_feature_chain_resolves_through_types_and_inheritance() {
 #[test]
 fn a_broken_feature_chain_is_reported() {
     let lib = src("library/a.sysml", "library package A { port def P; part def Car { port p : P; } connection def Link { end a : P; end b : P; } }");
-    let model = src("model/b.sysml", "package B { import A::*; part car : Car; connection l : Link connect car.wheel.p to car.p; }");
+    let model = src("model/b.sysml", "package B { private import A::*; part car : Car; connection l : Link connect car.wheel.p to car.p; }");
     let faults = gate::run(&[lib, model], &policy(), &[]);
     assert!(
         faults

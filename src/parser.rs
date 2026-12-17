@@ -326,7 +326,7 @@ const MODIFIER_PREFIXES: &[&str] = &[
 /// `perform action b;`, `entry action c;`.
 const STATEMENT_PREFIXES: &[&str] = &[
     "then", "first", "else", "do", "entry", "exit", "perform", "exhibit", "include", "member",
-    "loop", "satisfy", "verify",
+    "loop", "satisfy", "verify", "render",
 ];
 
 /// Action shorthand words after a usage name. They type the action by a
@@ -349,6 +349,8 @@ const EXPRESSION_STARTERS: &[&str] = &[
 ];
 
 struct Parser {
+    /// The file is KerML: its own keywords are reserved, not SysML's.
+    kerml: bool,
     /// The short name of the name just read, see `name_with_short`.
     last_short: Option<String>,
     /// Inside the effect of a transition: a `then` ends the effect, it
@@ -359,6 +361,244 @@ struct Parser {
     cur: Cursor,
     eof: Token,
 }
+
+/// Keywords of the grammar, in byte order: none is a name unless quoted.
+const RESERVED_SYSML: &[&str] = &[
+    "about",
+    "abstract",
+    "accept",
+    "action",
+    "actor",
+    "after",
+    "alias",
+    "all",
+    "allocate",
+    "allocation",
+    "analysis",
+    "and",
+    "as",
+    "assert",
+    "assign",
+    "assume",
+    "at",
+    "attribute",
+    "bind",
+    "binding",
+    "by",
+    "calc",
+    "case",
+    "comment",
+    "concern",
+    "connect",
+    "connection",
+    "constant",
+    "constraint",
+    "crosses",
+    "decide",
+    "def",
+    "default",
+    "defined",
+    "dependency",
+    "derived",
+    "do",
+    "doc",
+    "else",
+    "end",
+    "entry",
+    "enum",
+    "event",
+    "exhibit",
+    "exit",
+    "expose",
+    "false",
+    "filter",
+    "first",
+    "flow",
+    "for",
+    "fork",
+    "frame",
+    "from",
+    "hastype",
+    "if",
+    "implies",
+    "import",
+    "in",
+    "include",
+    "individual",
+    "inout",
+    "interface",
+    "istype",
+    "item",
+    "join",
+    "language",
+    "library",
+    "locale",
+    "loop",
+    "merge",
+    "message",
+    "meta",
+    "metadata",
+    "new",
+    "nonunique",
+    "not",
+    "null",
+    "objective",
+    "occurrence",
+    "of",
+    "or",
+    "ordered",
+    "out",
+    "package",
+    "parallel",
+    "part",
+    "perform",
+    "port",
+    "private",
+    "protected",
+    "public",
+    "redefines",
+    "ref",
+    "references",
+    "render",
+    "rendering",
+    "rep",
+    "require",
+    "requirement",
+    "return",
+    "satisfy",
+    "send",
+    "snapshot",
+    "specializes",
+    "stakeholder",
+    "standard",
+    "state",
+    "subject",
+    "subsets",
+    "succession",
+    "terminate",
+    "then",
+    "timeslice",
+    "to",
+    "transition",
+    "true",
+    "until",
+    "use",
+    "variant",
+    "variation",
+    "verification",
+    "verify",
+    "via",
+    "view",
+    "viewpoint",
+    "when",
+    "while",
+    "xor",
+];
+/// Keywords of the grammar, in byte order: none is a name unless quoted.
+const RESERVED_KERML: &[&str] = &[
+    "about",
+    "abstract",
+    "alias",
+    "all",
+    "and",
+    "as",
+    "assoc",
+    "behavior",
+    "binding",
+    "bool",
+    "by",
+    "chains",
+    "class",
+    "classifier",
+    "comment",
+    "composite",
+    "conjugate",
+    "conjugates",
+    "conjugation",
+    "connector",
+    "const",
+    "crosses",
+    "datatype",
+    "default",
+    "dependency",
+    "derived",
+    "differences",
+    "disjoining",
+    "disjoint",
+    "doc",
+    "else",
+    "end",
+    "expr",
+    "false",
+    "feature",
+    "featured",
+    "featuring",
+    "filter",
+    "first",
+    "flow",
+    "for",
+    "from",
+    "function",
+    "hastype",
+    "if",
+    "implies",
+    "import",
+    "in",
+    "inout",
+    "interaction",
+    "intersects",
+    "inv",
+    "inverse",
+    "inverting",
+    "istype",
+    "language",
+    "library",
+    "locale",
+    "member",
+    "meta",
+    "metaclass",
+    "metadata",
+    "multiplicity",
+    "namespace",
+    "new",
+    "nonunique",
+    "not",
+    "null",
+    "of",
+    "or",
+    "ordered",
+    "out",
+    "package",
+    "portion",
+    "predicate",
+    "private",
+    "protected",
+    "public",
+    "redefines",
+    "redefinition",
+    "references",
+    "rep",
+    "return",
+    "specialization",
+    "specializes",
+    "standard",
+    "step",
+    "struct",
+    "subclassifier",
+    "subset",
+    "subsets",
+    "subtype",
+    "succession",
+    "then",
+    "to",
+    "true",
+    "type",
+    "typed",
+    "typing",
+    "unions",
+    "var",
+    "xor",
+];
 
 /// Parse one file. `path` is kept on the model for messages.
 pub fn parse_file(path: &str, src: &str) -> PResult<Model> {
@@ -373,6 +613,7 @@ pub fn parse_file(path: &str, src: &str) -> PResult<Model> {
     let classes = toks.iter().map(|t| class_of(&t.tok)).collect();
     let len = toks.len().max(1);
     let mut p = Parser {
+        kerml: path.ends_with(".kerml"),
         last_short: None,
         in_effect: false,
         toks,
@@ -476,13 +717,38 @@ impl Parser {
         }
     }
 
+    /// Whether a word is a keyword of the file's grammar.
+    fn reserved(&self, w: &str) -> bool {
+        let table = if self.kerml {
+            RESERVED_KERML
+        } else {
+            RESERVED_SYSML
+        };
+        table.binary_search(&w).is_ok()
+    }
+
+    /// A name: a plain word that is not a keyword, or a quoted name.
     fn ident(&mut self) -> PResult<String> {
         match self.peek().clone() {
+            Tok::Ident(s) if self.reserved(&s) => Err(self.err(format!(
+                "\"{s}\" is a keyword, not a name: write '{s}' to use it as a name"
+            ))),
             Tok::Ident(s) | Tok::Quoted(s) => {
                 self.bump();
                 Ok(s)
             }
             _ => Err(self.err(format!("expected a name, found {}", self.describe()))),
+        }
+    }
+
+    /// A word, keyword or not.
+    fn word(&mut self) -> PResult<String> {
+        match self.peek().clone() {
+            Tok::Ident(s) | Tok::Quoted(s) => {
+                self.bump();
+                Ok(s)
+            }
+            _ => Err(self.err(format!("expected a word, found {}", self.describe()))),
         }
     }
 
@@ -560,6 +826,9 @@ impl Parser {
         {
             self.package()?
         } else if self.is_kw("import") {
+            if visibility.is_none() {
+                return Err(self.err("an import needs \"public\" or \"private\" before it".into()));
+            }
             self.import()?
         } else if self.is_kw("alias") {
             self.alias()?
@@ -815,13 +1084,14 @@ impl Parser {
                     if self.eat_kw("about") {
                         self.qname_list(RefRole::Target, &mut el)?;
                     }
-                    self.body_or_semicolon(&mut el, Some("metadata"))?;
+                    self.body_or_semicolon(&mut el, Some("metadata usage"))?;
                     return Ok(el);
                 }
                 // A modifier word such as `timeslice` or `portion` is a name
                 // when a declaration continues after it: `in timeslice : T;`.
                 Tok::Ident(w)
                     if MODIFIER_PREFIXES.contains(&w.as_str())
+                        && !self.reserved(w.as_str())
                         && matches!(self.peek_at(1), Tok::Punct(":" | ";" | "[" | "=")) =>
                 {
                     break;
@@ -868,6 +1138,14 @@ impl Parser {
                 let mut el = el;
                 el.kind = Kind::Definition(s.clone());
                 return self.after_kind_classifier(el, parent_kind);
+            }
+            if parent_kind == Some("metadata usage")
+                && s != "ref"
+                && (KERML_FEATURES.contains(&s.as_str()) || USAGE_KINDS.contains(&s.as_str()))
+            {
+                return Err(self.err(format!(
+                    "a metadata body holds redefinitions only: write \":>> name = value\", not \"{s} name = value\""
+                )));
             }
             if KERML_FEATURES.contains(&s.as_str()) {
                 self.bump();
@@ -1050,6 +1328,13 @@ impl Parser {
                         && (self.is_kw_at(1, "then")
                             || self.is_kw_at(1, "to")
                             || (kind == "binding" && matches!(self.peek_at(1), Tok::Punct("=")))));
+                // KerML writes `succession a then b`. SysML needs `first`.
+                if !self.kerml && kind == "succession" && self.is_kw_at(1, "then") {
+                    return Err(self.err(
+                        "a succession names its source after \"first\": succession first a then b"
+                            .into(),
+                    ));
+                }
                 if end_follows {
                     let name = self.feature_path()?;
                     el.refs.push(Reference {
@@ -1112,7 +1397,10 @@ impl Parser {
             Kind::Definition(k) | Kind::Usage(k) => k.clone(),
             _ => String::new(),
         };
-        let body_kind = if !kind_name.is_empty() {
+        let body_kind = if kind_name == "metadata" && !is_def {
+            // Its body holds redefinitions only, see `member`.
+            Some("metadata usage".to_string())
+        } else if !kind_name.is_empty() {
             Some(kind_name)
         } else if let Some(p) = el.prefixes.first() {
             Some(p.clone())
@@ -1158,6 +1446,7 @@ impl Parser {
             } else if self.eat_kw("subtype")
                 || self.eat_kw("subclassifier")
                 || self.eat_kw("conjugates")
+                || self.eat_kw("conjugate")
             {
                 self.qname_list(RefRole::Specialization, el)?;
             } else if self.eat_kw("unions")
@@ -1214,6 +1503,7 @@ impl Parser {
                 | "differences"
                 | "chains"
                 | "conjugates"
+                | "conjugate"
                 | "disjoint"
                 | "inverse"
                 | "featured"
@@ -1336,10 +1626,31 @@ impl Parser {
                         el.shorthand = Some(w.clone());
                     }
                     let accept = w == "accept";
+                    let assign = w == "assign";
+                    let send = w == "send";
                     self.bump();
                     let span = self.span();
                     if accept {
                         self.accept_payload(el)?;
+                    }
+                    // `action a assign x := expr;`, `action s send expr via p;`
+                    if assign {
+                        let name = self.feature_path()?;
+                        el.refs.push(Reference {
+                            role: RefRole::Target,
+                            name,
+                        });
+                        self.expect_punct(":=")?;
+                        el.value = Some(Box::new(self.expr()?));
+                    }
+                    if send
+                        && !self.is_kw("via")
+                        && !self.is_kw("to")
+                        && !self.is_punct(";")
+                        && !self.is_punct("{")
+                        && !self.is_punct("}")
+                    {
+                        el.value = Some(Box::new(self.expr()?));
                     }
                     if accept && self.is_transition(el) {
                         // The trigger of a transition: an accept action named `accepter`.
@@ -1375,14 +1686,42 @@ impl Parser {
     }
 
     /// `accept name : Type`: the payload parameter the accept declares.
+    /// The payload of an `accept`: `accept x : T`, `accept : T`, `accept T`,
+    /// or `accept x after 10[s]`, a named payload with a trigger.
     fn accept_payload(&mut self, el: &mut Element) -> PResult<()> {
+        let span = self.span();
+        let named = matches!(self.peek(), Tok::Ident(_) | Tok::Quoted(_))
+            && matches!(self.peek_at(1), Tok::Punct(":"));
+        if named || self.is_punct(":") {
+            let mut p = Element::new(Kind::Usage("item".into()), span);
+            if named {
+                p.name = Some(self.ident()?);
+            }
+            self.bump();
+            let name = self.qname()?;
+            p.refs.push(Reference {
+                role: RefRole::Typing,
+                name,
+            });
+            el.members.push(p);
+            return Ok(());
+        }
         if matches!(self.peek(), Tok::Ident(_) | Tok::Quoted(_))
-            && matches!(self.peek_at(1), Tok::Punct(":"))
+            && (self.is_kw_at(1, "after") || self.is_kw_at(1, "when") || self.is_kw_at(1, "at"))
         {
-            let span = self.span();
             let mut p = Element::new(Kind::Usage("item".into()), span);
             p.name = Some(self.ident()?);
-            self.bump();
+            el.members.push(p);
+            return Ok(());
+        }
+        if let Tok::Ident(w) = self.peek() {
+            if matches!(w.as_str(), "via" | "then" | "if" | "after" | "when" | "at") {
+                return Ok(());
+            }
+        }
+        // `accept Sig`: an unnamed payload typed by `Sig`.
+        if matches!(self.peek(), Tok::Ident(_) | Tok::Quoted(_)) {
+            let mut p = Element::new(Kind::Usage("item".into()), span);
             let name = self.qname()?;
             p.refs.push(Reference {
                 role: RefRole::Typing,
@@ -1502,7 +1841,7 @@ impl Parser {
                 return Ok(u);
             }
         }
-        let word = self.ident()?;
+        let word = self.word()?;
         let mut el = Element::new(Kind::Relationship(word.clone()), span);
         // `then accept sig after 10[SI::s];`: a step led by an action word.
         if matches!(word.as_str(), "then" | "first") {
@@ -1554,6 +1893,12 @@ impl Parser {
                         break;
                     }
                 }
+                self.eat_punct(";");
+                return Ok(el);
+            }
+            // `filter @Safety or @Security;`: an expression over each member.
+            "filter" => {
+                el.value = Some(Box::new(self.expr()?));
                 self.eat_punct(";");
                 return Ok(el);
             }

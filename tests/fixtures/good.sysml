@@ -1,8 +1,8 @@
 library package Vehicle {
     doc /* A library of vehicle kinds. */
     private import ScalarValues::*;
-    import Governance::Decision;
-    import ISQ::**;
+    private import Governance::Decision;
+    private import ISQ::**;
 
     enum def Fuel { diesel; electric; hybrid = 2; }
 

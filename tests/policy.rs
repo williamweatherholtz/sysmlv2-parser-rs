@@ -71,7 +71,7 @@ fn run(model: &str) -> Vec<String> {
 #[test]
 fn a_conforming_model_passes() {
     let faults = run(
-        "package M { import Governance::*; occurrence d1 : Decision; occurrence d2 : Decision; part r : Rationale;
+        "package M { private import Governance::*; occurrence d1 : Decision; occurrence d2 : Decision; part r : Rationale;
           connection s : Supersedes connect d2 to d1; connection j : Justifies connect r to d1; }",
     );
     assert!(faults.is_empty(), "{faults:?}");
@@ -79,7 +79,7 @@ fn a_conforming_model_passes() {
 
 #[test]
 fn an_unapproved_connection_type_is_refused() {
-    let faults = run("package M { import Governance::*; part a : Other; part b : Other; connection c : Other connect a to b; }");
+    let faults = run("package M { private import Governance::*; part a : Other; part b : Other; connection c : Other connect a to b; }");
     assert!(
         faults
             .iter()
@@ -90,7 +90,7 @@ fn an_unapproved_connection_type_is_refused() {
 
 #[test]
 fn a_wrong_end_type_is_refused() {
-    let faults = run("package M { import Governance::*; part a : Other; occurrence d : Decision; connection s : Supersedes connect a to d; }");
+    let faults = run("package M { private import Governance::*; part a : Other; occurrence d : Decision; connection s : Supersedes connect a to d; }");
     assert!(
         faults
             .iter()
@@ -102,7 +102,7 @@ fn a_wrong_end_type_is_refused() {
 #[test]
 fn an_untyped_connect_is_refused() {
     let faults =
-        run("package M { import Governance::*; part a : Other; part b : Other; connect a to b; }");
+        run("package M { private import Governance::*; part a : Other; part b : Other; connect a to b; }");
     assert!(
         faults.iter().any(|f| f.contains("untyped connect")),
         "{faults:?}"
@@ -111,7 +111,7 @@ fn an_untyped_connect_is_refused() {
 
 #[test]
 fn a_usage_kind_outside_the_list_is_refused() {
-    let faults = run("package M { import Governance::*; action go; }");
+    let faults = run("package M { private import Governance::*; action go; }");
     assert!(
         faults
             .iter()
@@ -123,7 +123,7 @@ fn a_usage_kind_outside_the_list_is_refused() {
 #[test]
 fn a_statement_outside_the_list_is_refused() {
     let faults =
-        run("package M { import Governance::*; part a : Other; part b : Other; allocate a to b; }");
+        run("package M { private import Governance::*; part a : Other; part b : Other; allocate a to b; }");
     assert!(
         faults
             .iter()
@@ -134,7 +134,7 @@ fn a_statement_outside_the_list_is_refused() {
 
 #[test]
 fn metadata_in_content_is_refused_without_an_exception() {
-    let faults = run("package M { import Governance::*; part a : Other { @Approval; } #Approval part b : Other; }");
+    let faults = run("package M { private import Governance::*; part a : Other { @Approval; } #Approval part b : Other; }");
     assert_eq!(
         faults.iter().filter(|f| f.contains("metadata")).count(),
         2,
@@ -174,7 +174,7 @@ fn a_library_connection_definition_must_be_approved() {
 #[test]
 fn a_specialized_approved_connection_passes() {
     let faults = run(
-        "package M { import Governance::*; occurrence d1 : Decision; occurrence d2 : Decision;
+        "package M { private import Governance::*; occurrence d1 : Decision; occurrence d2 : Decision;
           connection s : Supersedes connect d2 to d1; }",
     );
     assert!(faults.is_empty(), "{faults:?}");
@@ -216,7 +216,7 @@ fn run_expr(model: &str) -> Vec<String> {
 }
 
 const EXPR_MODEL_HEAD: &str =
-    "package M { import Governance::*; import ScalarValues::*; import ScalarFunctions::*; import NumericalFunctions::*; import SI::*;
+    "package M { private import Governance::*; private import ScalarValues::*; private import ScalarFunctions::*; private import NumericalFunctions::*; private import SI::*;
     part d : Decision { attribute a : Real = 1.0; attribute b : Real = 2.0; ";
 
 #[test]
@@ -299,7 +299,7 @@ fn expression_names_are_not_checked_when_the_policy_says_so() {
 
 #[test]
 fn a_standard_library_name_that_does_not_exist_is_refused() {
-    let model = "package M { import Governance::*; part d : Decision { attribute a : ScalarValues::Nope; } }";
+    let model = "package M { private import Governance::*; part d : Decision { attribute a : ScalarValues::Nope; } }";
     let faults = run_expr(model);
     assert_eq!(faults.len(), 1, "{faults:?}");
     assert!(faults[0].contains("ScalarValues::Nope"), "{faults:?}");
@@ -366,8 +366,8 @@ fn one_fault(model: &str, text: &str) {
 }
 
 const GOOD: &str = r"package Fleet {
-    import Kinds::*;
-    import SI::*;
+    private import Kinds::*;
+    private import SI::*;
     part truck : Vehicle {
         part engine : Engine;
         attribute :>> mass = 1200.0[kg];
@@ -389,7 +389,7 @@ fn a_disciplined_model_passes() {
 #[test]
 fn an_untyped_usage_is_refused() {
     one_fault(
-        "package Fleet { import Kinds::*; part truck; }",
+        "package Fleet { private import Kinds::*; part truck; }",
         "part truck carries no type",
     );
 }
@@ -397,7 +397,7 @@ fn an_untyped_usage_is_refused() {
 #[test]
 fn a_type_outside_the_list_is_refused() {
     one_fault(
-        "package Fleet { import Kinds::*; part p : Parts::Part; }",
+        "package Fleet { private import Kinds::*; part p : Parts::Part; }",
         "type Parts::Part is not in the policy's list of types",
     );
 }
@@ -423,7 +423,7 @@ fn a_specialization_of_a_listed_type_passes() {
 #[test]
 fn a_ref_usage_is_refused() {
     one_fault(
-        "package Fleet { import Kinds::*; part truck : Vehicle; ref part other : Vehicle; }",
+        "package Fleet { private import Kinds::*; part truck : Vehicle; ref part other : Vehicle; }",
         "a ref usage is not allowed",
     );
 }
@@ -431,7 +431,7 @@ fn a_ref_usage_is_refused() {
 #[test]
 fn an_import_of_content_is_refused() {
     let faults = run_discipline(
-        "package Fleet { import Kinds::*; part truck : Vehicle; } package Other { import Fleet::*; }",
+        "package Fleet { private import Kinds::*; part truck : Vehicle; } package Other { private import Fleet::*; }",
     );
     assert_eq!(faults.len(), 1, "{faults:?}");
     assert!(
@@ -443,7 +443,7 @@ fn an_import_of_content_is_refused() {
 #[test]
 fn a_requirement_without_a_constraint_is_refused() {
     one_fault(
-        "package Fleet { import Kinds::*; requirement weight : Need; satisfy weight by Fleet; }",
+        "package Fleet { private import Kinds::*; part truck : Vehicle; requirement weight : Need; satisfy weight by truck; }",
         "requirement weight holds no constraint",
     );
 }
@@ -451,7 +451,7 @@ fn a_requirement_without_a_constraint_is_refused() {
 #[test]
 fn a_bare_literal_is_refused() {
     one_fault(
-        "package Fleet { import Kinds::*; import SI::*; part truck : Vehicle { attribute mass : ScalarValues::Real = 1200.0; } }",
+        "package Fleet { private import Kinds::*; private import SI::*; part truck : Vehicle { attribute mass : ScalarValues::Real = 1200.0; } }",
         "literal 1200.0 carries no unit",
     );
 }
@@ -459,7 +459,7 @@ fn a_bare_literal_is_refused() {
 #[test]
 fn a_literal_in_an_index_or_unit_passes() {
     let faults = run_discipline(
-        "package Fleet { import Kinds::*; import SI::*; part truck : Vehicle { attribute a : ScalarValues::Real = 2.0[kg]; attribute b : ScalarValues::Real = (1.0[kg], 2.0[kg])#(1); } }",
+        "package Fleet { private import Kinds::*; private import SI::*; part truck : Vehicle { attribute a : ScalarValues::Real = 2.0[kg]; attribute b : ScalarValues::Real = (1.0[kg], 2.0[kg])#(1); } }",
     );
     assert_eq!(faults, [] as [String; 0]);
 }
@@ -498,7 +498,7 @@ fn a_definition_name_must_be_upper_camel() {
 #[test]
 fn an_unsatisfied_requirement_is_refused() {
     one_fault(
-        "package Fleet { import Kinds::*; import SI::*; part truck : Vehicle; requirement weight : Need { require constraint { true } } }",
+        "package Fleet { private import Kinds::*; private import SI::*; part truck : Vehicle; requirement weight : Need { require constraint { true } } }",
         "weight is not covered by a satisfy statement",
     );
 }
@@ -506,7 +506,7 @@ fn an_unsatisfied_requirement_is_refused() {
 #[test]
 fn an_unallocated_function_is_refused() {
     one_fault(
-        "package Fleet { import Kinds::*; part truck : Vehicle; action move : Function; }",
+        "package Fleet { private import Kinds::*; part truck : Vehicle; action move : Function; }",
         "move is not covered by a allocate statement",
     );
 }
@@ -557,7 +557,7 @@ fn a_type_outside_a_library_package_is_refused() {
 
 #[test]
 fn a_satisfy_with_several_subjects_covers_each() {
-    let model = "package Fleet { import Kinds::*; part truck : Vehicle;
+    let model = "package Fleet { private import Kinds::*; part truck : Vehicle;
         requirement a : Need { require constraint { true } }
         requirement b : Need { require constraint { true } }
         satisfy a, b by truck; }";

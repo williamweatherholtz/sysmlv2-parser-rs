@@ -13,6 +13,8 @@ use std::collections::{HashMap, HashSet};
 /// A reference that names nothing.
 #[derive(Debug, Clone)]
 pub struct Unresolved {
+    /// What is wrong: `unresolved name` unless another check reports it.
+    pub message: &'static str,
     /// File of the reference.
     pub path: String,
     /// Position of the reference.
@@ -25,8 +27,8 @@ impl std::fmt::Display for Unresolved {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "{}:{}:{}: unresolved name {}",
-            self.path, self.span.line, self.span.col, self.name
+            "{}:{}:{}: {} {}",
+            self.path, self.span.line, self.span.col, self.message, self.name
         )
     }
 }
@@ -51,6 +53,10 @@ struct Scope {
     typings: Vec<QName>,
     specializations: Vec<QName>,
     parent: Option<usize>,
+    /// An `end` feature.
+    is_end: bool,
+    /// The connector ends as written: `connect a to b` holds `a` and `b`.
+    ends: Vec<QName>,
 }
 
 /// The symbol table of a set of models.
@@ -105,13 +111,99 @@ impl Resolver {
                 typings: Vec::new(),
                 specializations: Vec::new(),
                 parent: None,
+                is_end: false,
+                ends: Vec::new(),
             });
             ix.file_scopes.insert(file);
             for r in &m.roots {
                 ix.add_member(r, file, &[]);
             }
         }
+        ix.bind_connector_ends();
         ix
+    }
+
+    /// Give every connector that names its ends a member per end, bound to
+    /// what the end connects: in `connection c : Link connect a.p to b.q`,
+    /// `source.x` is `a.p.x`. The end names come from the connector's
+    /// definition, or from the library definition it implicitly specializes.
+    fn bind_connector_ends(&mut self) {
+        let mut synthetic: Vec<(usize, String, QName)> = Vec::new();
+        for id in 0..self.scopes.len() {
+            if self.scopes.get(id).is_none_or(|s| s.ends.is_empty()) {
+                continue;
+            }
+            let names = self.end_names(id, 0);
+            let ends = self
+                .scopes
+                .get(id)
+                .map(|s| s.ends.clone())
+                .unwrap_or_default();
+            for (name, target) in names.into_iter().zip(ends) {
+                let owned = self
+                    .scopes
+                    .get(id)
+                    .is_some_and(|s| s.members.contains_key(&name));
+                if !owned {
+                    synthetic.push((id, name, target));
+                }
+            }
+        }
+        for (owner, name, target) in synthetic {
+            let sid = self.scopes.len();
+            let mut path = self
+                .scopes
+                .get(owner)
+                .map(|s| s.path.clone())
+                .unwrap_or_default();
+            path.push(name.clone());
+            self.scopes.push(Scope {
+                path,
+                kind: Kind::Usage("end".into()),
+                shorthand: None,
+                members: HashMap::new(),
+                imports: Vec::new(),
+                typings: Vec::new(),
+                specializations: vec![target],
+                parent: Some(owner),
+                is_end: true,
+                ends: Vec::new(),
+            });
+            if let Some(s) = self.scopes.get_mut(owner) {
+                s.members.insert(name, sid);
+            }
+        }
+        self.memo.borrow_mut().clear();
+        self.scratch.borrow_mut().clear();
+        self.bases_memo.borrow_mut().clear();
+    }
+
+    /// The end names of a connector in declaration order: its own ends,
+    /// else the ends of the first base that declares any.
+    fn end_names(&self, id: usize, depth: usize) -> Vec<String> {
+        if depth > 16 {
+            return Vec::new();
+        }
+        let Some(scope) = self.scopes.get(id) else {
+            return Vec::new();
+        };
+        let mut own: Vec<(usize, String)> = scope
+            .members
+            .iter()
+            .filter(|(_, &m)| self.scopes.get(m).is_some_and(|e| e.is_end))
+            .map(|(n, &m)| (m, n.clone()))
+            .collect();
+        if !own.is_empty() {
+            own.sort();
+            return own.into_iter().map(|(_, n)| n).collect();
+        }
+        for b in self.base_scopes(id) {
+            let names = self.end_names(b, depth.saturating_add(1));
+            if !names.is_empty() {
+                return names;
+            }
+        }
+        Vec::new()
     }
 
     /// Add a root element or a member: an import or alias joins the parent's
@@ -210,6 +302,36 @@ impl Resolver {
             .map(|r| r.name.clone())
             .collect();
         specializations.extend(extra_specialization);
+        // `ref action grind = grinder.grindBeans;`: an untyped usage bound
+        // to a feature has that feature's members.
+        if matches!(kind, Kind::Usage(_)) && !el.refs.iter().any(|r| r.role == RefRole::Typing) {
+            if let Some(Expr::Ref(q)) = el.value.as_deref() {
+                specializations.push(q.clone());
+            }
+        }
+        let connector = match &kind {
+            Kind::Usage(k) => matches!(
+                k.as_str(),
+                "connection"
+                    | "interface"
+                    | "binding"
+                    | "flow"
+                    | "succession flow"
+                    | "allocation"
+                    | "connector"
+            ),
+            Kind::Relationship(k) => matches!(k.as_str(), "connect" | "bind" | "allocate" | "flow"),
+            _ => false,
+        };
+        let ends = if connector {
+            el.refs
+                .iter()
+                .filter(|r| r.role == RefRole::Target)
+                .map(|r| r.name.clone())
+                .collect()
+        } else {
+            Vec::new()
+        };
         self.scopes.push(Scope {
             path: path.clone(),
             kind,
@@ -224,6 +346,8 @@ impl Resolver {
                 .collect(),
             specializations,
             parent,
+            is_end: el.prefixes.iter().any(|p| p == "end"),
+            ends,
         });
         self.ids.insert(std::ptr::from_ref(el) as usize, id);
         if let Some(name) = name {
@@ -347,6 +471,36 @@ impl Resolver {
         self.feature(from, name).is_some() || self.standard_not_loaded(name)
     }
 
+    /// Whether a statement target names a usage: `satisfy R by p` names a
+    /// requirement usage, never a definition.
+    pub fn target_resolves(&self, from: Option<usize>, name: &QName) -> bool {
+        self.feature(from, name)
+            .is_some_and(|id| self.is_feature(id))
+            || self.standard_not_loaded(name)
+    }
+
+    /// As `target_resolves`, never through the scope `exclude`.
+    pub fn target_resolves_excluding(
+        &self,
+        from: Option<usize>,
+        name: &QName,
+        exclude: usize,
+    ) -> bool {
+        let Some(from) = from else {
+            return self.target_resolves(None, name);
+        };
+        self.resolve_excluding(from, name, exclude)
+            .is_some_and(|id| self.is_feature(id))
+            || self.standard_not_loaded(name)
+    }
+
+    /// Whether a scope is a feature: a usage, never a definition or package.
+    fn is_feature(&self, id: usize) -> bool {
+        self.scopes
+            .get(id)
+            .is_some_and(|s| matches!(s.kind, Kind::Usage(_)))
+    }
+
     /// As `feature_resolves`, never through the scope `exclude`. A
     /// `perform nope;` is itself a member named `nope`: the target is looked
     /// up past it.
@@ -444,14 +598,20 @@ impl Resolver {
             }
             if let Some(alias) = imp.scope.strip_prefix("alias:") {
                 if alias == name {
-                    return self.lookup_from(id, &imp.target, 1);
+                    if let Some(h) = self.lookup_from(id, &imp.target, 1) {
+                        return Some(h);
+                    }
                 }
                 continue;
             }
             match imp.scope.as_str() {
                 "" => {
+                    // A miss here is not the end: `import Real;` before
+                    // `import ScalarValues::*;` still finds `Real`.
                     if imp.target.last().map(String::as_str) == Some(name) {
-                        return self.lookup_from(id, &imp.target, 1);
+                        if let Some(h) = self.lookup_from(id, &imp.target, 1) {
+                            return Some(h);
+                        }
                     }
                     // `import SI::volt;` brings `V`, its short name.
                     if let Some(t) = self.lookup_from(id, &imp.target, 1) {
@@ -712,6 +872,20 @@ pub fn check_names(models: &[Model], report: usize, expressions: bool) -> Vec<Un
     let ix = Resolver::build(models);
     let mut out = Vec::new();
     let reported = models.get(..report).unwrap_or(models);
+    for m in reported {
+        for r in &m.roots {
+            if let Some(n) = &r.name {
+                if stdlib::is_standard(n) && r.kind != Kind::LibraryPackage {
+                    out.push(Unresolved {
+                        message: "root package shadows the standard library package",
+                        path: m.path.clone(),
+                        span: r.span,
+                        name: n.clone(),
+                    });
+                }
+            }
+        }
+    }
     visit(&ix, reported, &mut |m, el, scope, own| {
         let from = scope.or(own);
         let connector = match &el.kind {
@@ -744,14 +918,18 @@ pub fn check_names(models: &[Model], report: usize, expressions: bool) -> Vec<Un
                     | "include"
                     | "first"
                     | "then"
+                    | "render"
             ),
             _ => false,
         };
+        let expose = matches!(&el.kind, Kind::Relationship(k) if k == "expose");
         for r in &el.refs {
             let ok = match r.role {
                 RefRole::Typing | RefRole::Specialization | RefRole::Import => {
                     ix.resolves(from, &r.name)
                 }
+                // `expose P::*` names a namespace or a member.
+                RefRole::Target if expose => ix.resolves(from, &r.name),
                 // A connector end is a feature path, looked up from the connector's
                 // own scope first, then from the enclosing scope.
                 RefRole::Target if connector => match (&el.kind, own) {
@@ -762,17 +940,18 @@ pub fn check_names(models: &[Model], report: usize, expressions: bool) -> Vec<Un
                             "perform" | "exhibit" | "include" | "do" | "entry" | "exit"
                         ) =>
                     {
-                        ix.feature_resolves_excluding(scope, &r.name, id)
+                        ix.target_resolves_excluding(scope, &r.name, id)
                     }
                     _ => {
-                        ix.feature_resolves(own.or(scope), &r.name)
-                            || ix.feature_resolves(scope, &r.name)
+                        ix.target_resolves(own.or(scope), &r.name)
+                            || ix.target_resolves(scope, &r.name)
                     }
                 },
                 _ => true,
             };
             if !ok {
                 out.push(Unresolved {
+                    message: "unresolved name",
                     path: m.path.clone(),
                     span: r.name.span,
                     name: r.name.text(),
@@ -815,6 +994,7 @@ impl ExprCheck<'_> {
         let ok = self.from.iter().any(|f| self.ix.feature_resolves(*f, q));
         if !ok {
             self.out.push(Unresolved {
+                message: "unresolved name",
                 path: self.path.to_string(),
                 span: q.span,
                 name: q.text(),

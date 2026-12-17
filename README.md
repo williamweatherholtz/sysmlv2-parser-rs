@@ -38,9 +38,10 @@ Always:
 - Every file parses, expressions included. A value, a constraint body, a guard or a loop bound is parsed by the KerML expression grammar: every operator at its precedence, literals with units, feature chains, invocations, `->` collection operations with their bodies, conditionals, `new`, indexing and sequences.
 - Every typing, specialization and import reference names an element of the model or of the standard library. The library packages a model names are loaded from the embedded copy.
 - Every end of a connection, interface, allocation, binding, flow or succession names a feature. A path such as `car.engine.port` resolves segment by segment through owned members, the element's type, and what that type specializes.
-- Every target of a `satisfy`, `verify`, `allocate`, `perform`, `exhibit`, `include`, `first` or `then` statement names a feature. A `perform a.b;` is looked up past the member it declares.
+- Every target of a `satisfy`, `verify`, `allocate`, `perform`, `exhibit`, `include`, `render`, `first` or `then` statement names a usage, never a definition. A `perform a.b;` is looked up past the member it declares. An `expose` names a namespace or a member.
 - Every name inside an expression names a feature in scope, a parameter or local of an enclosing body, or a standard library element. `[expressions] names = false` turns this off.
-- Two root packages never share a name.
+- Two root packages never share a name, and no root package takes the name of a standard library package.
+- The grammar as the pilot implementation reads it: an import carries `public` or `private`, a keyword is a name only when quoted, a SysML `succession` names its source after `first`, a metadata usage body holds redefinitions only.
 
 Under the policy file, see below.
 
@@ -128,7 +129,7 @@ What content may put in a value, a constraint, a guard or a bound.
 | `usages` | `any` | Form of a usage name. |
 | `packages` | `any` | Form of a package name. |
 
-A form is the case of the first letter plus letters and digits, in any script: `über` is lowerCamel, `Über` is UpperCamel. A quoted name with a space or an underscore fails every form but `any`. A short name in angle brackets is not checked. An enumeration value is a usage. Proof: `a_definition_name_must_be_upper_camel`, and in `tests/discipline.rs` the cases from `an_upper_camel_usage_is_refused` to `an_enum_value_is_a_usage_and_follows_the_usage_form`.
+A form is the case of the first letter plus letters and digits, in any script: `Ã¼ber` is lowerCamel, `Ã¼ber` is UpperCamel. A quoted name with a space or an underscore fails every form but `any`. A short name in angle brackets is not checked. An enumeration value is a usage. Proof: `a_definition_name_must_be_upper_camel`, and in `tests/discipline.rs` the cases from `an_upper_camel_usage_is_refused` to `an_enum_value_is_a_usage_and_follows_the_usage_form`.
 
 ### `[[coverage]]`
 
@@ -185,7 +186,7 @@ Content that passes:
 
 ```sysml
 package Decisions {
-    import Governance::*;
+    private import Governance::*;
     occurrence d1 : Decision;
     occurrence d2 : Decision;
     part why : Rationale;
@@ -199,7 +200,7 @@ Content that fails, and why:
 
 ```sysml
 package Decisions {
-    import Governance::*;
+    private import Governance::*;
     part def Rogue;                    // a definition in a content directory
     part a : Rogue;
     connect a to d1;                   // untyped connect
@@ -219,6 +220,27 @@ Some modeling practice needs judgment, and no syntax check stands in for it:
 - That a view is a view and not a copy. The gate sees packages, not intent.
 - That a name is the right word. The gate checks the case of a name, not its meaning.
 - That a changed verdict carries a `Supersedes` edge. Append-only stops the edit, nothing checks the edge.
+
+## Checked against the pilot
+
+The OMG pilot implementation is the reference reading of the grammar. Each row is a rule scanml enforces, the pilot probe that showed the pilot's verdict, and the test that repeats it. The probes are in `tests/reference.rs`.
+
+| Rule | Pilot verdict | Test |
+|---|---|---|
+| An import needs `public` or `private` | `mismatched input 'import' expecting '}'` | `an_import_needs_a_visibility_word` |
+| Imports resolve in any order | 0 issues for `import Real;` before `import ScalarValues::*;` | `an_import_resolves_whatever_order_the_imports_come_in` |
+| A private import is not re-exported | `Couldn't resolve reference to Type 'Real'` | `a_private_import_is_not_re_exported` |
+| A keyword is not a name unless quoted | `no viable alternative at input 'standard'` | `a_keyword_is_not_a_name_unless_quoted` |
+| `accept Sig` types the payload | `Couldn't resolve reference to Type 'nope'` | `a_bare_accept_names_the_payload_type` |
+| A SysML `succession` needs `first` | `no viable alternative at input 'succession'` | `a_sysml_succession_names_its_source_after_first` |
+| A metadata body holds redefinitions only | `missing 'def' at 'n'` | `a_metadata_body_holds_redefinitions_only` |
+| A usage bound to a feature has its members | `grind.grounds` resolves, `grind.nope` does not | `an_untyped_usage_bound_to_a_feature_has_that_features_members` |
+| A connector end has the members of what it connects | `source.fluidFlow` resolves, `source.nope` does not | `a_connector_end_has_the_members_of_what_it_connects` |
+| A root package may not shadow the standard library | `import Ports::*` finds the library `Ports` | `a_root_package_may_not_shadow_a_standard_library_package` |
+| A statement target is a usage | `Couldn't resolve reference to Feature` on a `satisfy` of a definition | `a_statement_target_must_be_a_usage` |
+| A `render` target resolves | `Couldn't resolve reference to Feature 'Spec42ViewRenderings::asSatisfactionMatrix'` | `a_render_target_must_resolve` |
+
+The pilot and scanml differ in two known places. The pilot finds `USCU`, the short name of `USCustomaryUnits`, only when that file is loaded by its long name, because its library index has no entry for the short name. scanml resolves the short name. The pilot checks redefinition and subsetting targets. scanml does not: when the parent is in scope the target is right by construction, and when it is not, no check can tell.
 
 ## Correctness
 

@@ -83,7 +83,7 @@ every = "Kinds::Function"
 by = "allocate"
 "#;
 
-const HEAD: &str = "package Fleet { import Kinds::*; import SI::*; import ScalarValues::*;\n";
+const HEAD: &str = "package Fleet { private import Kinds::*; private import SI::*; private import ScalarValues::*;\n";
 
 fn model(body: &str) -> String {
     format!("{HEAD}{body}\n}}")
@@ -254,7 +254,7 @@ fn a_type_in_a_nested_library_package_passes_by_qualified_name() {
 
 #[test]
 fn a_type_in_a_nested_library_package_passes_by_recursive_import() {
-    passes("import Kinds::**; part wheel : Wheel;");
+    passes("private import Kinds::**; part wheel : Wheel;");
 }
 
 #[test]
@@ -313,7 +313,10 @@ fn an_import_of_a_content_member_is_refused() {
         &[
             ("library/kinds.sysml", LIBRARY),
             ("model/a.sysml", &model("part truck : Vehicle;")),
-            ("model/b.sysml", "package Yard { import Fleet::truck; }"),
+            (
+                "model/b.sysml",
+                "package Yard { private import Fleet::truck; }",
+            ),
         ],
     );
     assert_eq!(faults.len(), 1, "{faults:?}");
@@ -327,7 +330,10 @@ fn a_recursive_import_of_content_is_refused() {
         &[
             ("library/kinds.sysml", LIBRARY),
             ("model/a.sysml", &model("")),
-            ("model/b.sysml", "package Yard { import Fleet::**; }"),
+            (
+                "model/b.sysml",
+                "package Yard { private import Fleet::**; }",
+            ),
         ],
     );
     assert_eq!(faults.len(), 1, "{faults:?}");
@@ -335,17 +341,17 @@ fn a_recursive_import_of_content_is_refused() {
 
 #[test]
 fn an_import_of_a_nested_library_package_passes() {
-    passes("import Kinds::Nested::*; part wheel : Wheel;");
+    passes("private import Kinds::Nested::*; part wheel : Wheel;");
 }
 
 #[test]
 fn an_import_inside_a_usage_body_passes() {
-    passes("part truck : Vehicle { import Kinds::Nested::*; part w : Wheel; }");
+    passes("part truck : Vehicle { private import Kinds::Nested::*; part w : Wheel; }");
 }
 
 #[test]
 fn an_import_of_a_missing_package_is_refused_once_by_the_resolver_and_once_by_the_rule() {
-    let faults = run("import Nope::*;");
+    let faults = run("private import Nope::*;");
     assert_eq!(faults.len(), 2, "{faults:?}");
 }
 
@@ -553,7 +559,7 @@ fn a_satisfy_by_qualified_name_across_files_covers_the_requirement() {
             ),
             (
                 "model/b.sysml",
-                "package Yard { import Kinds::*; part t : Vehicle; satisfy Fleet::r by t; }",
+                "package Yard { private import Kinds::*; part t : Vehicle; satisfy Fleet::r by t; }",
             ),
         ],
     );
@@ -652,7 +658,7 @@ fn a_metadata_prefix_naming_the_exception_passes() {
 fn a_metadata_definition_outside_the_exceptions_is_refused_in_the_library_and_in_content() {
     let faults = run_lib(
         "library package Kinds { metadata def Note; part def V; }",
-        "package Fleet { import Kinds::*; part t : V { @Note; } }",
+        "package Fleet { private import Kinds::*; part t : V { @Note; } }",
     );
     assert!(
         faults.iter().any(|f| f.contains("library/kinds.sysml")),
@@ -684,7 +690,7 @@ metadata = true
             ),
             (
                 "model/m.sysml",
-                "package Fleet { import Kinds::*; part t : V { @Note; } }",
+                "package Fleet { private import Kinds::*; part t : V { @Note; } }",
             ),
         ],
     );
