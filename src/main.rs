@@ -43,7 +43,7 @@ fn parse(files: &[String]) -> ExitCode {
                 }
             }
             Err(e) => {
-                eprintln!("{f}:{e}");
+                eprintln!("{e}");
                 code = ExitCode::FAILURE;
             }
         }
@@ -171,7 +171,7 @@ fn check(args: &[String]) -> ExitCode {
         for f in &faults {
             eprintln!("{f}");
         }
-        eprintln!("{} fault(s)", faults.len());
+        eprintln!("{}", summary(&faults));
         ExitCode::FAILURE
     }
 }
@@ -199,7 +199,7 @@ fn resolve(args: &[String]) -> ExitCode {
         match scanml::parse_file(&s.path, &s.text) {
             Ok(m) => models.push(m),
             Err(e) => {
-                eprintln!("{}:{e}", s.path);
+                eprintln!("{e}");
                 code = ExitCode::FAILURE;
             }
         }
@@ -219,12 +219,28 @@ fn resolve(args: &[String]) -> ExitCode {
         eprintln!("{u}");
     }
     if unresolved.is_empty() {
-        println!("ok: {n} files");
+        if code == ExitCode::SUCCESS {
+            println!("ok: {n} files");
+        }
     } else {
-        eprintln!("{} unresolved in {n} files", unresolved.len());
+        eprintln!("{} in {n} files", summary(&unresolved));
         code = ExitCode::FAILURE;
     }
     code
+}
+
+/// `N fault(s): 3 N001, 1 S007`, codes in the order first seen.
+fn summary(faults: &[scanml::Diagnostic]) -> String {
+    let mut counts: Vec<(String, usize)> = Vec::new();
+    for f in faults {
+        let id = f.code.id();
+        match counts.iter_mut().find(|(c, _)| *c == id) {
+            Some((_, n)) => *n = n.saturating_add(1),
+            None => counts.push((id, 1)),
+        }
+    }
+    let parts: Vec<String> = counts.iter().map(|(c, n)| format!("{n} {c}")).collect();
+    format!("{} fault(s): {}", faults.len(), parts.join(", "))
 }
 
 fn repo_root() -> PathBuf {

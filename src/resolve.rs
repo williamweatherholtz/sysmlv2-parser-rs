@@ -4,33 +4,37 @@
 //! checks ask: the type of a feature, and whether a definition specializes
 //! another.
 
-use crate::ast::{Element, Kind, Model, QName, RefRole, Span};
+use crate::ast::{Element, Kind, Model, QName, RefRole};
+use crate::diag::{Code, Diagnostic};
 use crate::expr::{Arg, ArrowArg, Body, Expr};
 use crate::stdlib;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 
-/// A reference that names nothing.
-#[derive(Debug, Clone)]
-pub struct Unresolved {
-    /// What is wrong: `unresolved name` unless another check reports it.
-    pub message: &'static str,
-    /// File of the reference.
-    pub path: String,
-    /// Position of the reference.
-    pub span: Span,
+/// A reference that names nothing: a `Diagnostic` with a name code. The
+/// root cause comes first: an import that names nothing, or a namespace no
+/// file defines, each once, with the references under it as notes.
+pub type Unresolved = Diagnostic;
+
+/// A miss, before the root-cause pass sorts it.
+struct Miss {
+    /// The scopes the lookup started from, in order.
+    from: [Option<usize>; 2],
+    /// The file.
+    path: String,
     /// The name as written.
-    pub name: String,
+    name: QName,
+    /// What the reference is.
+    role: MissRole,
 }
 
-impl std::fmt::Display for Unresolved {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "{}:{}:{}: {} {}",
-            self.path, self.span.line, self.span.col, self.message, self.name
-        )
-    }
+enum MissRole {
+    /// An `import` target.
+    Import,
+    /// A typing, specialization, connector end or expression name.
+    Name,
+    /// A statement target that resolves to a definition, not a usage.
+    TargetIsDefinition,
 }
 
 /// One import of a scope: the target as written, the scope suffix (``, `*`,
@@ -397,6 +401,12 @@ impl Resolver {
             .get(id)
             .map(|s| s.path.join("::"))
             .unwrap_or_default()
+    }
+
+    /// The scope that owns a scope.
+    #[must_use]
+    pub fn parent_of(&self, id: usize) -> Option<usize> {
+        self.scopes.get(id).and_then(|s| s.parent)
     }
 
     /// The kind of a scope.
@@ -871,17 +881,18 @@ pub fn check_scoped(models: &[Model], report: usize) -> Vec<Unresolved> {
 pub fn check_names(models: &[Model], report: usize, expressions: bool) -> Vec<Unresolved> {
     let ix = Resolver::build(models);
     let mut out = Vec::new();
+    let mut misses: Vec<Miss> = Vec::new();
     let reported = models.get(..report).unwrap_or(models);
     for m in reported {
         for r in &m.roots {
             if let Some(n) = &r.name {
                 if stdlib::is_standard(n) && r.kind != Kind::LibraryPackage {
-                    out.push(Unresolved {
-                        message: "root package shadows the standard library package",
-                        path: m.path.clone(),
-                        span: r.span,
-                        name: n.clone(),
-                    });
+                    out.push(Diagnostic::at(
+                        Code::RootShadowsStandard,
+                        m.path.clone(),
+                        r.span,
+                        format!("root package {n} shadows the standard library package"),
+                    ));
                 }
             }
         }
@@ -924,37 +935,53 @@ pub fn check_names(models: &[Model], report: usize, expressions: bool) -> Vec<Un
         };
         let expose = matches!(&el.kind, Kind::Relationship(k) if k == "expose");
         for r in &el.refs {
+            let mut role = MissRole::Name;
             let ok = match r.role {
-                RefRole::Typing | RefRole::Specialization | RefRole::Import => {
+                RefRole::Import => {
+                    role = MissRole::Import;
                     ix.resolves(from, &r.name)
                 }
+                RefRole::Typing | RefRole::Specialization => ix.resolves(from, &r.name),
                 // `expose P::*` names a namespace or a member.
                 RefRole::Target if expose => ix.resolves(from, &r.name),
                 // A connector end is a feature path, looked up from the connector's
                 // own scope first, then from the enclosing scope.
-                RefRole::Target if connector => match (&el.kind, own) {
-                    // The statement is a member named after its target.
-                    (Kind::Relationship(k), Some(id))
-                        if matches!(
-                            k.as_str(),
-                            "perform" | "exhibit" | "include" | "do" | "entry" | "exit"
-                        ) =>
-                    {
-                        ix.target_resolves_excluding(scope, &r.name, id)
+                RefRole::Target if connector => {
+                    // `hit`: the target names a usage. `any`: it names
+                    // something, maybe a definition.
+                    let (hit, any) = match (&el.kind, own) {
+                        // The statement is a member named after its target.
+                        (Kind::Relationship(k), Some(id))
+                            if matches!(
+                                k.as_str(),
+                                "perform" | "exhibit" | "include" | "do" | "entry" | "exit"
+                            ) =>
+                        {
+                            (
+                                ix.target_resolves_excluding(scope, &r.name, id),
+                                ix.feature_resolves_excluding(scope, &r.name, id),
+                            )
+                        }
+                        _ => (
+                            ix.target_resolves(own.or(scope), &r.name)
+                                || ix.target_resolves(scope, &r.name),
+                            ix.feature_resolves(own.or(scope), &r.name)
+                                || ix.feature_resolves(scope, &r.name),
+                        ),
+                    };
+                    if !hit && any {
+                        role = MissRole::TargetIsDefinition;
                     }
-                    _ => {
-                        ix.target_resolves(own.or(scope), &r.name)
-                            || ix.target_resolves(scope, &r.name)
-                    }
-                },
+                    hit
+                }
                 _ => true,
             };
             if !ok {
-                out.push(Unresolved {
-                    message: "unresolved name",
+                misses.push(Miss {
+                    from: [own.or(scope), scope],
                     path: m.path.clone(),
-                    span: r.name.span,
-                    name: r.name.text(),
+                    name: r.name.clone(),
+                    role,
                 });
             }
         }
@@ -967,12 +994,186 @@ pub fn check_names(models: &[Model], report: usize, expressions: bool) -> Vec<Un
                 path: &m.path,
                 from: [own.or(scope), scope],
                 locals: Vec::new(),
-                out: &mut out,
+                out: &mut misses,
             };
             ex.expr(v);
         }
     });
+    out.extend(explain(&ix, &misses));
     out
+}
+
+/// Sort the misses by root cause. An import that names nothing is reported
+/// once. A namespace no file defines is reported once, with every reference
+/// under it as a note. A name whose prefix resolves names the member that
+/// is missing. A plain name that nothing declares points at a failed import
+/// in its scope, when there is one.
+fn explain(ix: &Resolver, misses: &[Miss]) -> Vec<Diagnostic> {
+    let mut out = Vec::new();
+    let broken: Vec<&Miss> = misses
+        .iter()
+        .filter(|m| matches!(m.role, MissRole::Import))
+        .collect();
+    for b in &broken {
+        out.push(Diagnostic::at(
+            Code::UnresolvedImport,
+            b.path.clone(),
+            b.name.span,
+            format!("import names nothing: {}", b.name.text()),
+        ));
+    }
+    let mut namespaces: Vec<(String, Vec<&Miss>)> = Vec::new();
+    let mut rest: Vec<Diagnostic> = Vec::new();
+    for m in misses {
+        match m.role {
+            MissRole::Import => {}
+            MissRole::TargetIsDefinition => rest.push(Diagnostic::at(
+                Code::UnresolvedName,
+                m.path.clone(),
+                m.name.span,
+                format!(
+                    "{} names a definition, a statement target must be a usage",
+                    m.name.text()
+                ),
+            )),
+            MissRole::Name => match longest_prefix(ix, m) {
+                Prefix::None => {
+                    let first = m.name.parts.first().cloned().unwrap_or_default();
+                    if m.name.parts.len() > 1 {
+                        match namespaces.iter_mut().find(|(n, _)| *n == first) {
+                            Some((_, v)) => v.push(m),
+                            None => namespaces.push((first, vec![m])),
+                        }
+                    } else {
+                        let mut d = Diagnostic::at(
+                            Code::UnresolvedName,
+                            m.path.clone(),
+                            m.name.span,
+                            format!("unresolved name {}", m.name.text()),
+                        );
+                        if let Some(b) = broken_import_in_scope(ix, &broken, m) {
+                            d = d.note(
+                                b.path.clone(),
+                                b.name.span,
+                                format!(
+                                    "maybe from this import, which names nothing: {}",
+                                    b.name.text()
+                                ),
+                            );
+                        }
+                        rest.push(d);
+                    }
+                }
+                Prefix::Some(prefix, missing) => rest.push(Diagnostic::at(
+                    Code::NoSuchMember,
+                    m.path.clone(),
+                    m.name.span,
+                    format!("{prefix} has no member {missing}"),
+                )),
+            },
+        }
+    }
+    for (ns, items) in namespaces {
+        let Some(first) = items.first() else { continue };
+        let n = items.len();
+        let mut d = Diagnostic::at(
+            Code::UnknownNamespace,
+            first.path.clone(),
+            first.name.span,
+            format!(
+                "namespace {ns} is not defined in any file or library: {n} reference{}",
+                if n == 1 { "" } else { "s" }
+            ),
+        );
+        if let Some(b) = broken
+            .iter()
+            .find(|b| b.name.parts.first().is_some_and(|f| *f == ns))
+        {
+            d = d.note(
+                b.path.clone(),
+                b.name.span,
+                format!(
+                    "imported here, and the import names nothing: {}",
+                    b.name.text()
+                ),
+            );
+        }
+        for extra in items.iter().skip(1).take(3) {
+            d = d.note(
+                extra.path.clone(),
+                extra.name.span,
+                format!("also here: {}", extra.name.text()),
+            );
+        }
+        if n > 4 {
+            d = d.note_text(format!("and {} more", n.saturating_sub(4)));
+        }
+        out.push(d);
+    }
+    out.extend(rest);
+    out
+}
+
+/// The longest prefix of a name that resolves, and the segment after it.
+enum Prefix {
+    /// Not even the first segment resolves.
+    None,
+    /// `(prefix as written, the segment that is not its member)`.
+    Some(String, String),
+}
+
+fn longest_prefix(ix: &Resolver, m: &Miss) -> Prefix {
+    let parts = &m.name.parts;
+    let chain = &m.name.chain;
+    // Package path first: A::B::C. Try A::B, then A.
+    let mut k = parts.len().saturating_sub(1);
+    while k >= 1 {
+        let q = QName {
+            parts: parts.get(..k).unwrap_or_default().to_vec(),
+            chain: Vec::new(),
+            span: m.name.span,
+        };
+        if m.from.iter().any(|f| ix.resolves(*f, &q)) {
+            let missing = parts.get(k).cloned().unwrap_or_default();
+            return Prefix::Some(q.text(), missing);
+        }
+        k = k.saturating_sub(1);
+    }
+    // The whole path resolves and the chain does not: a.b.c. Try a.b, then a.
+    if !chain.is_empty() {
+        let mut c = chain.len();
+        loop {
+            let q = QName {
+                parts: parts.clone(),
+                chain: chain.get(..c).unwrap_or_default().to_vec(),
+                span: m.name.span,
+            };
+            if m.from.iter().any(|f| ix.feature_resolves(*f, &q)) {
+                let missing = chain.get(c).cloned().unwrap_or_default();
+                return Prefix::Some(q.text(), missing);
+            }
+            if c == 0 {
+                break;
+            }
+            c = c.saturating_sub(1);
+        }
+    }
+    Prefix::None
+}
+
+/// A failed import in the scope of a miss, or in a scope that owns it.
+fn broken_import_in_scope<'a>(ix: &Resolver, broken: &[&'a Miss], m: &Miss) -> Option<&'a Miss> {
+    let mut s = m.from.first().copied().flatten();
+    while let Some(id) = s {
+        if let Some(b) = broken
+            .iter()
+            .find(|b| b.from.get(1).copied().flatten() == Some(id))
+        {
+            return Some(b);
+        }
+        s = ix.parent_of(id);
+    }
+    None
 }
 
 /// Name checks inside one expression, with the names its bodies declare.
@@ -981,7 +1182,7 @@ struct ExprCheck<'a> {
     path: &'a str,
     from: [Option<usize>; 2],
     locals: Vec<String>,
-    out: &'a mut Vec<Unresolved>,
+    out: &'a mut Vec<Miss>,
 }
 
 impl ExprCheck<'_> {
@@ -993,11 +1194,11 @@ impl ExprCheck<'_> {
         }
         let ok = self.from.iter().any(|f| self.ix.feature_resolves(*f, q));
         if !ok {
-            self.out.push(Unresolved {
-                message: "unresolved name",
+            self.out.push(Miss {
+                from: self.from,
                 path: self.path.to_string(),
-                span: q.span,
-                name: q.text(),
+                name: q.clone(),
+                role: MissRole::Name,
             });
         }
     }

@@ -66,6 +66,9 @@ fn run(model: &str) -> Vec<String> {
         &policy,
         &[],
     )
+    .iter()
+    .map(ToString::to_string)
+    .collect()
 }
 
 #[test]
@@ -146,7 +149,10 @@ fn metadata_in_content_is_refused_without_an_exception() {
 fn a_library_metadata_definition_needs_an_exception() {
     let policy = Policy::parse(POLICY).unwrap();
     let lib = src("library/x.sysml", "library package X { metadata def Tag; }");
-    let faults = gate::run(&[lib], &policy, &[]);
+    let faults = gate::run(&[lib], &policy, &[])
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<String>>();
     assert!(
         faults
             .iter()
@@ -162,7 +168,10 @@ fn a_library_connection_definition_must_be_approved() {
         "library/x.sysml",
         "library package X { part def P; connection def Link { end a : P; end b : P; } }",
     );
-    let faults = gate::run(&[lib], &policy, &[]);
+    let faults = gate::run(&[lib], &policy, &[])
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<String>>();
     assert!(
         faults
             .iter()
@@ -213,6 +222,9 @@ fn run_expr(model: &str) -> Vec<String> {
         &policy,
         &[],
     )
+    .iter()
+    .map(ToString::to_string)
+    .collect()
 }
 
 const EXPR_MODEL_HEAD: &str =
@@ -293,7 +305,10 @@ fn expression_names_are_not_checked_when_the_policy_says_so() {
         ],
         &policy,
         &[],
-    );
+    )
+    .iter()
+    .map(ToString::to_string)
+    .collect::<Vec<String>>();
     assert_eq!(faults, [] as [String; 0]);
 }
 
@@ -302,7 +317,10 @@ fn a_standard_library_name_that_does_not_exist_is_refused() {
     let model = "package M { private import Governance::*; part d : Decision { attribute a : ScalarValues::Nope; } }";
     let faults = run_expr(model);
     assert_eq!(faults.len(), 1, "{faults:?}");
-    assert!(faults[0].contains("ScalarValues::Nope"), "{faults:?}");
+    assert!(
+        faults[0].contains("[N002] ScalarValues has no member Nope"),
+        "{faults:?}"
+    );
 }
 
 // ---- discipline rules
@@ -357,6 +375,9 @@ fn run_discipline(model: &str) -> Vec<String> {
         &policy,
         &[],
     )
+    .iter()
+    .map(ToString::to_string)
+    .collect()
 }
 
 fn one_fault(model: &str, text: &str) {
@@ -416,7 +437,10 @@ fn a_specialization_of_a_listed_type_passes() {
         ],
         &policy,
         &[],
-    );
+    )
+    .iter()
+    .map(ToString::to_string)
+    .collect::<Vec<String>>();
     assert_eq!(faults, [] as [String; 0]);
 }
 
@@ -483,7 +507,10 @@ fn a_definition_name_must_be_upper_camel() {
         ],
         &policy,
         &[],
-    );
+    )
+    .iter()
+    .map(ToString::to_string)
+    .collect::<Vec<String>>();
     assert_eq!(faults.len(), 2, "{faults:?}");
     assert!(
         faults[0].contains("name vehicle is not UpperCamel"),
@@ -524,10 +551,13 @@ fn a_coverage_definition_outside_the_model_is_refused() {
         ],
         &policy,
         &[],
-    );
+    )
+    .iter()
+    .map(ToString::to_string)
+    .collect::<Vec<String>>();
     assert_eq!(
         faults,
-        ["the policy names Kinds::Nope, which is not in the model"]
+        ["[X002] the policy names Kinds::Nope, which is not in the model"]
     );
 }
 
@@ -547,7 +577,10 @@ fn a_type_outside_a_library_package_is_refused() {
         ],
         &policy,
         &[],
-    );
+    )
+    .iter()
+    .map(ToString::to_string)
+    .collect::<Vec<String>>();
     assert_eq!(faults.len(), 1, "{faults:?}");
     assert!(
         faults[0].contains("type Defs::Local is not in a library package"),

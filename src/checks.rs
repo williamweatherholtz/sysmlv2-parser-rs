@@ -2,6 +2,7 @@
 //! which connections are approved edges.
 
 use crate::ast::{Element, Kind, Model, QName, RefRole};
+use crate::diag::{Code, Diagnostic, Rule};
 use crate::expr::{ArrowArg, Expr};
 use crate::policy::{ExpressionRules, NamingRules, Policy};
 use crate::resolve::{visit, Resolver};
@@ -12,18 +13,22 @@ fn under(path: &str, dirs: &[String]) -> bool {
         .any(|d| path.starts_with(&format!("{}/", d.trim_end_matches('/'))))
 }
 
-fn at(m: &Model, el: &Element, msg: String) -> String {
-    format!("{}:{}:{}: {msg}", m.path, el.span.line, el.span.col)
+fn fault(code: Code, m: &Model, el: &Element, msg: String) -> Diagnostic {
+    Diagnostic::at(code, m.path.clone(), el.span, msg)
+}
+
+const fn rule(r: Rule) -> Code {
+    Code::Policy(r)
 }
 
 /// Run every policy check over the models. Returns the fault lines.
 #[must_use]
-pub fn run(models: &[Model], policy: &Policy) -> Vec<String> {
+pub fn run(models: &[Model], policy: &Policy) -> Vec<Diagnostic> {
     let ix = Resolver::build(models);
     let mut faults = Vec::new();
     // Coverage: the usages each rule asks about, and the first targets of
     // each statement kind, both as scope ids.
-    let mut subjects: Vec<Vec<(usize, String)>> = vec![Vec::new(); policy.coverage.len()];
+    let mut subjects: Vec<Vec<(usize, Diagnostic)>> = vec![Vec::new(); policy.coverage.len()];
     let mut covered: Vec<HashSet<usize>> = vec![HashSet::new(); policy.coverage.len()];
     let cover_defs: Vec<Option<usize>> = policy
         .coverage
@@ -52,7 +57,8 @@ pub fn run(models: &[Model], policy: &Policy) -> Vec<String> {
                         if let Some(v) = subjects.get_mut(i) {
                             v.push((
                                 id,
-                                at(
+                                fault(
+                                    rule(Rule::Coverage),
                                     m,
                                     el,
                                     format!(
@@ -106,9 +112,10 @@ pub fn run(models: &[Model], policy: &Policy) -> Vec<String> {
     });
     for (i, c) in policy.coverage.iter().enumerate() {
         if cover_defs.get(i).copied().flatten().is_none() {
-            faults.push(format!(
-                "the policy names {}, which is not in the model",
-                c.every
+            faults.push(Diagnostic::file(
+                Code::Config,
+                "",
+                format!("the policy names {}, which is not in the model", c.every),
             ));
             continue;
         }
@@ -139,7 +146,7 @@ fn name_has_form(name: &str, form: &str) -> bool {
     }
 }
 
-fn check_name(rules: &NamingRules, m: &Model, el: &Element, faults: &mut Vec<String>) {
+fn check_name(rules: &NamingRules, m: &Model, el: &Element, faults: &mut Vec<Diagnostic>) {
     let Some(name) = &el.name else {
         return;
     };
@@ -153,7 +160,12 @@ fn check_name(rules: &NamingRules, m: &Model, el: &Element, faults: &mut Vec<Str
         return;
     }
     if !name_has_form(name, form) {
-        faults.push(at(m, el, format!("name {name} is not {form}")));
+        faults.push(fault(
+            rule(Rule::Naming),
+            m,
+            el,
+            format!("name {name} is not {form}"),
+        ));
     }
 }
 
@@ -249,19 +261,25 @@ fn check_expression(
     el: &Element,
     scope: Option<usize>,
     v: &Expr,
-    faults: &mut Vec<String>,
+    faults: &mut Vec<Diagnostic>,
 ) {
     if rules.literals_need_units {
         let mut bare = Vec::new();
         bare_literals(v, false, &mut bare);
         for n in bare {
-            faults.push(at(m, el, format!("literal {n} carries no unit")));
+            faults.push(fault(
+                rule(Rule::LiteralsNeedUnits),
+                m,
+                el,
+                format!("literal {n} carries no unit"),
+            ));
         }
     }
     if rules.max_depth > 0 {
         let depth = v.depth();
         if depth > rules.max_depth {
-            faults.push(at(
+            faults.push(fault(
+                rule(Rule::Expressions),
                 m,
                 el,
                 format!(
@@ -311,7 +329,8 @@ fn check_expression(
     if !rules.operators.is_empty() {
         for op in seen_ops {
             if !rules.operators.contains(&op) {
-                faults.push(at(
+                faults.push(fault(
+                    rule(Rule::Expressions),
                     m,
                     el,
                     format!("operator {op} is not allowed in content expressions"),
@@ -328,7 +347,8 @@ fn check_expression(
                 .iter()
                 .any(|a| *a == written || Some(a) == resolved.as_ref());
             if !ok {
-                faults.push(at(
+                faults.push(fault(
+                    rule(Rule::Expressions),
                     m,
                     el,
                     format!("function {written} is not allowed in content expressions"),
@@ -362,13 +382,13 @@ fn check_library_element(
     m: &Model,
     el: &Element,
     own: Option<usize>,
-    faults: &mut Vec<String>,
+    faults: &mut Vec<Diagnostic>,
 ) {
     let path = own.map(|id| ix.path_of(id)).unwrap_or_default();
     match &el.kind {
         Kind::Definition(k) if k == "metadata" && !policy.library.metadata => {
             if !policy.library.metadata_exceptions.contains(&path) {
-                faults.push(at(m, el, format!("metadata definition {path} is not allowed, the policy names the exceptions")));
+                faults.push(fault(rule(Rule::Metadata), m, el, format!("metadata definition {path} is not allowed, the policy names the exceptions")));
             }
         }
         // A definition that specializes an approved connection is approved
@@ -384,7 +404,8 @@ fn check_library_element(
                     })
                 }) =>
         {
-            faults.push(at(
+            faults.push(fault(
+                rule(Rule::Connections),
                 m,
                 el,
                 format!(
@@ -403,7 +424,7 @@ fn check_content_element(
     el: &Element,
     scope: Option<usize>,
     own: Option<usize>,
-    faults: &mut Vec<String>,
+    faults: &mut Vec<Diagnostic>,
 ) {
     let c = &policy.content;
     if let Kind::Import = el.kind {
@@ -413,7 +434,8 @@ fn check_content_element(
                 .and_then(|r| ix.resolve(scope, &r.name))
                 .is_some_and(|id| in_library_package(ix, id));
             if !ok {
-                faults.push(at(
+                faults.push(fault(
+                    rule(Rule::LibraryImports),
                     m,
                     el,
                     "an import in content names a library package or one of its members".into(),
@@ -425,7 +447,8 @@ fn check_content_element(
     match &el.kind {
         Kind::Usage(k) => {
             if !c.references && el.prefixes.iter().any(|p| p == "ref") {
-                faults.push(at(
+                faults.push(fault(
+                    rule(Rule::Owned),
                     m,
                     el,
                     "a ref usage is not allowed in content, usages are owned".into(),
@@ -446,7 +469,8 @@ fn check_content_element(
                     && !is_end
                     && !matches!(k.as_str(), "metadata" | "constraint" | "") =>
                 {
-                    faults.push(at(
+                    faults.push(fault(
+                        rule(Rule::Typed),
                         m,
                         el,
                         format!(
@@ -459,7 +483,8 @@ fn check_content_element(
                     let resolved = ix.resolve(scope, &t.name);
                     if c.typed_by_library && !resolved.is_some_and(|id| in_library_package(ix, id))
                     {
-                        faults.push(at(
+                        faults.push(fault(
+                            rule(Rule::TypedByLibrary),
                             m,
                             el,
                             format!("type {} is not in a library package", t.name.text()),
@@ -473,7 +498,8 @@ fn check_content_element(
                             })
                         });
                         if !ok {
-                            faults.push(at(
+                            faults.push(fault(
+                                rule(Rule::TypedByLibrary),
                                 m,
                                 el,
                                 format!(
@@ -492,7 +518,8 @@ fn check_content_element(
                         || x.prefixes.iter().any(|p| p == "require" || p == "assume")
                 });
                 if !has {
-                    faults.push(at(
+                    faults.push(fault(
+                        rule(Rule::RequirementsConstrained),
                         m,
                         el,
                         format!(
@@ -508,7 +535,8 @@ fn check_content_element(
                 } else {
                     k.as_str()
                 };
-                faults.push(at(
+                faults.push(fault(
+                    rule(Rule::Usages),
                     m,
                     el,
                     format!("{shown} is not an allowed usage kind in content"),
@@ -518,7 +546,8 @@ fn check_content_element(
                 && !c.metadata
                 && !metadata_allowed(ix, scope, el, &c.metadata_exceptions)
             {
-                faults.push(at(
+                faults.push(fault(
+                    rule(Rule::Metadata),
                     m,
                     el,
                     "metadata is not allowed in content, the policy names the exceptions".into(),
@@ -530,9 +559,10 @@ fn check_content_element(
         }
         Kind::Relationship(k) => {
             if k == "connect" && !policy.connections.untyped {
-                faults.push(at(m, el, "an untyped connect is not allowed, use a connection typed by an approved connection".into()));
+                faults.push(fault(rule(Rule::Connections), m, el, "an untyped connect is not allowed, use a connection typed by an approved connection".into()));
             } else if !c.statements.is_empty() && k != "expression" && !c.statements.contains(k) {
-                faults.push(at(
+                faults.push(fault(
+                    rule(Rule::Statements),
                     m,
                     el,
                     format!("{k} is not an allowed statement in content"),
@@ -556,7 +586,8 @@ fn check_content_element(
                 .any(|e| *e == written || Some(e) == resolved.as_ref())
         });
         if !ok {
-            faults.push(at(
+            faults.push(fault(
+                rule(Rule::Metadata),
                 m,
                 el,
                 "a metadata prefix is not allowed in content, the policy names the exceptions"
@@ -573,12 +604,13 @@ fn check_connection(
     el: &Element,
     scope: Option<usize>,
     own: Option<usize>,
-    faults: &mut Vec<String>,
+    faults: &mut Vec<Diagnostic>,
 ) {
     let typing = el.refs.iter().find(|r| r.role == RefRole::Typing);
     let Some(t) = typing else {
         if !policy.connections.untyped {
-            faults.push(at(
+            faults.push(fault(
+                rule(Rule::Connections),
                 m,
                 el,
                 "a connection without a type is not allowed".into(),
@@ -597,7 +629,8 @@ fn check_connection(
             .is_some_and(|id| ix.specializes(def, id))
     });
     let Some(approved) = approved else {
-        faults.push(at(
+        faults.push(fault(
+            rule(Rule::Connections),
             m,
             el,
             format!(
@@ -619,7 +652,8 @@ fn check_connection(
         }
         let Some(want_id) = ix.id_of(&want.split("::").map(str::to_string).collect::<Vec<_>>())
         else {
-            faults.push(at(
+            faults.push(fault(
+                Code::Config,
                 m,
                 el,
                 format!("the policy names {want}, which is not in the model"),
@@ -630,7 +664,8 @@ fn check_connection(
             .feature(own.or(scope), &end.name)
             .or_else(|| ix.feature(scope, &end.name));
         let Some(f) = feature else {
-            faults.push(at(
+            faults.push(fault(
+                rule(Rule::Connections),
                 m,
                 el,
                 format!("connection end {} names nothing", end.name.text()),
@@ -640,7 +675,8 @@ fn check_connection(
         let typed_ok = ix.type_of(f).is_some_and(|ty| ix.specializes(ty, want_id))
             || ix.specializes(f, want_id);
         if !typed_ok {
-            faults.push(at(
+            faults.push(fault(
+                rule(Rule::Connections),
                 m,
                 el,
                 format!("connection end {} is not a {want}", end.name.text()),

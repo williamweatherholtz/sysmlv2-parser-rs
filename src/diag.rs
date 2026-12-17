@@ -1,0 +1,337 @@
+//! One diagnostic type for every fault the crate reports: a stable code, a
+//! place, a message, and notes that point at the root cause when it lies
+//! elsewhere, such as the import that failed or the brace that never closed.
+//!
+//! A code names the class of fault. Tests and tools match on the code. The
+//! message is for people and may change. The code never changes meaning.
+
+use crate::ast::Span;
+use std::fmt;
+
+/// The policy rule a fault belongs to. The name is the policy key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Rule {
+    /// `[dirs]`: a library directory holds library packages, a content
+    /// directory holds packages without definitions.
+    Homes,
+    /// Two files define the same root package.
+    RootNames,
+    /// `[content] typed`.
+    Typed,
+    /// `[content] typed_by_library` and `types`.
+    TypedByLibrary,
+    /// `[content] owned`.
+    Owned,
+    /// `[content] library_imports`.
+    LibraryImports,
+    /// `[content] requirements_constrained`.
+    RequirementsConstrained,
+    /// `[content] literals_need_units`.
+    LiteralsNeedUnits,
+    /// `[naming]`.
+    Naming,
+    /// `[[coverage]]`.
+    Coverage,
+    /// `[[connections]]` and `[content] usages`.
+    Connections,
+    /// `[metadata]`.
+    Metadata,
+    /// `[content] statements`.
+    Statements,
+    /// `[expressions]`.
+    Expressions,
+    /// `[dirs] append_only`.
+    AppendOnly,
+    /// `[content] usages`.
+    Usages,
+}
+
+impl Rule {
+    /// The policy key the rule reads.
+    #[must_use]
+    pub fn key(self) -> &'static str {
+        match self {
+            Rule::Homes => "dirs",
+            Rule::RootNames => "dirs.root_names",
+            Rule::Typed => "content.typed",
+            Rule::TypedByLibrary => "content.typed_by_library",
+            Rule::Owned => "content.owned",
+            Rule::LibraryImports => "content.library_imports",
+            Rule::RequirementsConstrained => "content.requirements_constrained",
+            Rule::LiteralsNeedUnits => "content.literals_need_units",
+            Rule::Naming => "naming",
+            Rule::Coverage => "coverage",
+            Rule::Connections => "connections",
+            Rule::Metadata => "metadata",
+            Rule::Statements => "content.statements",
+            Rule::Expressions => "expressions",
+            Rule::AppendOnly => "dirs.append_only",
+            Rule::Usages => "content.usages",
+        }
+    }
+
+    fn number(self) -> u16 {
+        match self {
+            Rule::Homes => 1,
+            Rule::RootNames => 2,
+            Rule::Typed => 3,
+            Rule::TypedByLibrary => 4,
+            Rule::Owned => 5,
+            Rule::LibraryImports => 6,
+            Rule::RequirementsConstrained => 7,
+            Rule::LiteralsNeedUnits => 8,
+            Rule::Naming => 9,
+            Rule::Coverage => 10,
+            Rule::Connections => 11,
+            Rule::Metadata => 12,
+            Rule::Statements => 13,
+            Rule::Expressions => 14,
+            Rule::AppendOnly => 15,
+            Rule::Usages => 16,
+        }
+    }
+}
+
+/// The class of a fault. `L` is the character stream, `S` the syntax, `N`
+/// the names, `R` a policy rule, `X` the environment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Code {
+    /// `//* ... *//` never closes.
+    UnclosedNote,
+    /// `/* ... */` never closes.
+    UnclosedComment,
+    /// `"..."` never closes.
+    UnclosedString,
+    /// `'...'` never closes.
+    UnclosedQuotedName,
+    /// A character outside the language.
+    UnexpectedChar,
+    /// A token the grammar asks for is not there. The message names it and
+    /// the token found instead.
+    ExpectedToken,
+    /// A token the grammar has no rule for at this place.
+    UnexpectedToken,
+    /// A keyword written as a name. Quote it.
+    KeywordAsName,
+    /// `import` without `public` or `private`.
+    ImportNeedsVisibility,
+    /// A metadata usage body holds a member that is not a redefinition.
+    MetadataBodyRedefinesOnly,
+    /// `succession a then b` in `SysML`, which needs `first`.
+    SuccessionNeedsFirst,
+    /// A `{`, `(` or `[` with no close before the end of the file. The
+    /// note points at the open.
+    UnclosedBlock,
+    /// A fault inside an expression.
+    ExpressionSyntax,
+    /// The first segment of a qualified name names no package, definition
+    /// or usage anywhere. One diagnostic per namespace, with the count.
+    UnknownNamespace,
+    /// A qualified name whose prefix resolves and whose next segment is not
+    /// a member of it.
+    NoSuchMember,
+    /// A plain name that nothing in scope declares.
+    UnresolvedName,
+    /// An import whose target names nothing.
+    UnresolvedImport,
+    /// A root package with the name of a standard library package.
+    RootShadowsStandard,
+    /// A policy rule fault.
+    Policy(Rule),
+    /// A file, git or standard library read failed.
+    Io,
+    /// The policy file does not parse or names what is not there.
+    Config,
+}
+
+impl Code {
+    /// The stable id, such as `S101`.
+    #[must_use]
+    pub fn id(self) -> String {
+        match self {
+            Code::UnclosedNote => "L001".into(),
+            Code::UnclosedComment => "L002".into(),
+            Code::UnclosedString => "L003".into(),
+            Code::UnclosedQuotedName => "L004".into(),
+            Code::UnexpectedChar => "L005".into(),
+            Code::ExpectedToken => "S001".into(),
+            Code::UnexpectedToken => "S002".into(),
+            Code::KeywordAsName => "S003".into(),
+            Code::ImportNeedsVisibility => "S004".into(),
+            Code::MetadataBodyRedefinesOnly => "S005".into(),
+            Code::SuccessionNeedsFirst => "S006".into(),
+            Code::UnclosedBlock => "S007".into(),
+            Code::ExpressionSyntax => "S008".into(),
+            Code::UnknownNamespace => "N001".into(),
+            Code::NoSuchMember => "N002".into(),
+            Code::UnresolvedName => "N003".into(),
+            Code::UnresolvedImport => "N004".into(),
+            Code::RootShadowsStandard => "N005".into(),
+            Code::Policy(r) => format!("R{:03}", r.number()),
+            Code::Io => "X001".into(),
+            Code::Config => "X002".into(),
+        }
+    }
+}
+
+/// A place and a line of text that explains a diagnostic.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Note {
+    /// The file.
+    pub path: String,
+    /// The place. `None` when the note has no place, such as a count.
+    pub span: Option<Span>,
+    /// The text.
+    pub text: String,
+}
+
+/// One fault.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Diagnostic {
+    /// The class of fault.
+    pub code: Code,
+    /// The file. Empty for a fault without a file.
+    pub path: String,
+    /// The place. `None` for a fault without a place, such as a bad policy.
+    pub span: Option<Span>,
+    /// What is wrong, for people.
+    pub message: String,
+    /// Related places, root cause first.
+    pub notes: Vec<Note>,
+}
+
+impl Diagnostic {
+    /// A diagnostic at a place.
+    #[must_use]
+    pub fn at(code: Code, path: impl Into<String>, span: Span, message: impl Into<String>) -> Self {
+        Diagnostic {
+            code,
+            path: path.into(),
+            span: Some(span),
+            message: message.into(),
+            notes: Vec::new(),
+        }
+    }
+
+    /// A diagnostic for a file as a whole, or for no file.
+    #[must_use]
+    pub fn file(code: Code, path: impl Into<String>, message: impl Into<String>) -> Self {
+        Diagnostic {
+            code,
+            path: path.into(),
+            span: None,
+            message: message.into(),
+            notes: Vec::new(),
+        }
+    }
+
+    /// Add a note at a place.
+    #[must_use]
+    pub fn note(mut self, path: impl Into<String>, span: Span, text: impl Into<String>) -> Self {
+        self.notes.push(Note {
+            path: path.into(),
+            span: Some(span),
+            text: text.into(),
+        });
+        self
+    }
+
+    /// Add a note without a place.
+    #[must_use]
+    pub fn note_text(mut self, text: impl Into<String>) -> Self {
+        self.notes.push(Note {
+            path: String::new(),
+            span: None,
+            text: text.into(),
+        });
+        self
+    }
+
+    /// The place as `path:line:col`, or `path` alone.
+    #[must_use]
+    pub fn place(&self) -> String {
+        place(&self.path, self.span)
+    }
+}
+
+fn place(path: &str, span: Option<Span>) -> String {
+    match span {
+        Some(s) if path.is_empty() => format!("{}:{}", s.line, s.col),
+        Some(s) => format!("{path}:{}:{}", s.line, s.col),
+        None => path.to_string(),
+    }
+}
+
+impl fmt::Display for Diagnostic {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let p = self.place();
+        if p.is_empty() {
+            write!(f, "[{}] {}", self.code.id(), self.message)?;
+        } else {
+            write!(f, "{p}: [{}] {}", self.code.id(), self.message)?;
+        }
+        for n in &self.notes {
+            let np = place(&n.path, n.span);
+            if np.is_empty() {
+                write!(f, "\n  note: {}", n.text)?;
+            } else {
+                write!(f, "\n  note: {np}: {}", n.text)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl std::error::Error for Diagnostic {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn display_carries_place_code_message_and_notes() {
+        let d = Diagnostic::at(
+            Code::UnclosedBlock,
+            "m.sysml",
+            Span { line: 5, col: 1 },
+            "expected \"}\", found end of file",
+        )
+        .note("m.sysml", Span { line: 2, col: 14 }, "the block opens here");
+        assert_eq!(
+            d.to_string(),
+            "m.sysml:5:1: [S007] expected \"}\", found end of file\n  note: m.sysml:2:14: the block opens here"
+        );
+    }
+
+    #[test]
+    fn every_code_has_a_distinct_id() {
+        let codes = [
+            Code::UnclosedNote,
+            Code::UnclosedComment,
+            Code::UnclosedString,
+            Code::UnclosedQuotedName,
+            Code::UnexpectedChar,
+            Code::ExpectedToken,
+            Code::UnexpectedToken,
+            Code::KeywordAsName,
+            Code::ImportNeedsVisibility,
+            Code::MetadataBodyRedefinesOnly,
+            Code::SuccessionNeedsFirst,
+            Code::UnclosedBlock,
+            Code::ExpressionSyntax,
+            Code::UnknownNamespace,
+            Code::NoSuchMember,
+            Code::UnresolvedName,
+            Code::UnresolvedImport,
+            Code::RootShadowsStandard,
+            Code::Policy(Rule::Homes),
+            Code::Policy(Rule::AppendOnly),
+            Code::Io,
+            Code::Config,
+        ];
+        let mut ids: Vec<String> = codes.iter().map(|c| c.id()).collect();
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), codes.len());
+    }
+}

@@ -43,7 +43,15 @@ fn parses_the_good_fixture() {
 #[test]
 fn reports_a_missing_semicolon_with_its_line() {
     let e = parse_file("bad_syntax.sysml", &fixture("bad_syntax.sysml")).unwrap_err();
-    assert_eq!(e.span.line, 4);
+    // The fault is where the ";" belongs: right after the token before the
+    // next member, on line 3, not at the next member on line 4.
+    assert_eq!(e.span.map(|s| s.line), Some(3));
+    assert_eq!(e.code, scanml::Code::ExpectedToken);
+    assert!(
+        e.message.starts_with("expected \";\" or \"{\" after"),
+        "{}",
+        e.message
+    );
 }
 
 fn src(path: &str, text: &str) -> Source {
@@ -67,14 +75,23 @@ fn gate_resolves_names_across_files() {
         "model/b.sysml",
         "package B { private import A::*; part p : P; part q : A::P; }",
     );
-    assert_eq!(gate::run(&[lib, model], &policy(), &[]), [] as [String; 0]);
+    assert_eq!(
+        gate::run(&[lib, model], &policy(), &[])
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<String>>(),
+        [] as [String; 0]
+    );
 }
 
 #[test]
 fn gate_reports_an_unresolved_type() {
     let lib = src("library/a.sysml", "library package A { part def P; }");
     let model = src("model/b.sysml", "package B { part p : Q; }");
-    let faults = gate::run(&[lib, model], &policy(), &[]);
+    let faults = gate::run(&[lib, model], &policy(), &[])
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<String>>();
     assert_eq!(faults.len(), 1);
     assert!(faults[0].contains("unresolved name Q"), "{}", faults[0]);
 }
@@ -82,7 +99,10 @@ fn gate_reports_an_unresolved_type() {
 #[test]
 fn gate_refuses_a_definition_under_model() {
     let model = src("model/b.sysml", "package B { part def P; }");
-    let faults = gate::run(&[model], &policy(), &[]);
+    let faults = gate::run(&[model], &policy(), &[])
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<String>>();
     assert!(faults
         .iter()
         .any(|f| f.contains("definition belongs in a library directory")));
@@ -91,7 +111,10 @@ fn gate_refuses_a_definition_under_model() {
 #[test]
 fn gate_refuses_a_plain_package_under_library() {
     let lib = src("library/a.sysml", "package A;");
-    let faults = gate::run(&[lib], &policy(), &[]);
+    let faults = gate::run(&[lib], &policy(), &[])
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<String>>();
     assert!(faults.iter().any(|f| f.contains("library packages only")));
 }
 
@@ -112,9 +135,22 @@ fn subject_is_a_typed_usage() {
 #[test]
 fn gate_refuses_a_removed_decision_line() {
     let diff = "--- a/model/decisions.sysml\n+++ b/model/decisions.sysml\n@@ -3 +3 @@\n-    decision d1;\n+    decision d2;\n";
-    assert_eq!(gate::check_append_only("d.sysml", diff).len(), 1);
+    assert_eq!(
+        gate::check_append_only("d.sysml", diff)
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<String>>()
+            .len(),
+        1
+    );
     let add = "+++ b\n@@\n+    decision d2;\n-}\n+}\n";
-    assert_eq!(gate::check_append_only("d.sysml", add), [] as [String; 0]);
+    assert_eq!(
+        gate::check_append_only("d.sysml", add)
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<String>>(),
+        [] as [String; 0]
+    );
 }
 
 #[test]
@@ -124,7 +160,10 @@ fn a_feature_chain_resolves_through_types_and_inheritance() {
         "library package A { port def P; part def Base { port p : P; } part def Engine :> Base; part def Car { part engine : Engine; } connection def Link { end a : P; end b : P; } }",
     );
     let model = src("model/b.sysml", "package B { private import A::*; part car : Car; part other : Base; connection l : Link connect car.engine.p to other.p; }");
-    let faults = gate::run(&[lib, model], &policy(), &[]);
+    let faults = gate::run(&[lib, model], &policy(), &[])
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<String>>();
     assert!(faults.is_empty(), "{faults:?}");
 }
 
@@ -132,11 +171,14 @@ fn a_feature_chain_resolves_through_types_and_inheritance() {
 fn a_broken_feature_chain_is_reported() {
     let lib = src("library/a.sysml", "library package A { port def P; part def Car { port p : P; } connection def Link { end a : P; end b : P; } }");
     let model = src("model/b.sysml", "package B { private import A::*; part car : Car; connection l : Link connect car.wheel.p to car.p; }");
-    let faults = gate::run(&[lib, model], &policy(), &[]);
+    let faults = gate::run(&[lib, model], &policy(), &[])
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<String>>();
     assert!(
         faults
             .iter()
-            .any(|f| f.contains("unresolved name car.wheel.p")),
+            .any(|f| f.contains("[N002] car has no member wheel")),
         "{faults:?}"
     );
 }
@@ -215,7 +257,10 @@ fn a_use_case_inherits_start_and_done() {
         }],
         &gate::Policy::parse("").unwrap(),
         &[],
-    );
+    )
+    .iter()
+    .map(ToString::to_string)
+    .collect::<Vec<String>>();
     assert_eq!(faults, [] as [String; 0]);
 }
 
@@ -237,7 +282,10 @@ fn a_statement_target_that_does_not_exist_is_reported() {
             }],
             &gate::Policy::parse("").unwrap(),
             &[],
-        );
+        )
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<String>>();
         assert!(
             faults.iter().any(|f| f.contains("unresolved name nope")),
             "{stmt}: {faults:?}"
@@ -254,6 +302,9 @@ fn resolves(text: &str) -> Vec<String> {
         &gate::Policy::parse("").unwrap(),
         &[],
     )
+    .iter()
+    .map(ToString::to_string)
+    .collect()
 }
 
 // Shapes found in community models: Douglass's SysML v2 MasterClass,

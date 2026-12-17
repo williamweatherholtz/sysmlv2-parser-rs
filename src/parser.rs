@@ -6,24 +6,14 @@
 //! a value or an expression body is consumed as a balanced token run.
 
 use crate::ast::{Element, Kind, Model, QName, RefRole, Reference, Span};
+use crate::diag::{Code, Diagnostic};
 use crate::expr::{Arg, ArrowArg, Body, Expr};
 use crate::lexer::{lex, Tok, Token};
 use scanml_verified::{matching_close, Class, Cursor};
 
-/// A fault in the token stream.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ParseError {
-    /// Where the fault is.
-    pub span: Span,
-    /// What is wrong.
-    pub message: String,
-}
-
-impl std::fmt::Display for ParseError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}:{}: {}", self.span.line, self.span.col, self.message)
-    }
-}
+/// A fault in the token stream: a `Diagnostic` with a syntax code. The parse
+/// stops at the first fault.
+pub type ParseError = Diagnostic;
 
 type PResult<T> = Result<T, ParseError>;
 
@@ -349,6 +339,8 @@ const EXPRESSION_STARTERS: &[&str] = &[
 ];
 
 struct Parser {
+    /// The file, for diagnostics.
+    path: String,
     /// The file is KerML: its own keywords are reserved, not SysML's.
     kerml: bool,
     /// The short name of the name just read, see `name_with_short`.
@@ -602,10 +594,7 @@ const RESERVED_KERML: &[&str] = &[
 
 /// Parse one file. `path` is kept on the model for messages.
 pub fn parse_file(path: &str, src: &str) -> PResult<Model> {
-    let toks = lex(src).map_err(|e| ParseError {
-        span: e.span,
-        message: e.message,
-    })?;
+    let toks = lex(src).map_err(|e| Diagnostic::at(e.code, path, e.span, e.message))?;
     let eof = toks.last().cloned().unwrap_or(Token {
         tok: Tok::Eof,
         span: Span { line: 1, col: 1 },
@@ -613,6 +602,7 @@ pub fn parse_file(path: &str, src: &str) -> PResult<Model> {
     let classes = toks.iter().map(|t| class_of(&t.tok)).collect();
     let len = toks.len().max(1);
     let mut p = Parser {
+        path: path.to_string(),
         kerml: path.ends_with(".kerml"),
         last_short: None,
         in_effect: false,
@@ -696,14 +686,107 @@ impl Parser {
     fn expect_punct(&mut self, p: &str) -> PResult<()> {
         if self.eat_punct(p) {
             Ok(())
+        } else if matches!(p, ";" | ",") {
+            Err(self.err_missing(&format!("{p:?}")))
         } else {
-            Err(self.err(format!("expected {p:?}, found {}", self.describe())))
+            Err(self.err_code(
+                Code::ExpectedToken,
+                format!("expected {p:?}, found {}", self.describe()),
+            ))
         }
     }
+    /// A fault at the current token, with the default syntax code.
     fn err(&self, message: String) -> ParseError {
-        ParseError {
-            span: self.span(),
-            message,
+        self.err_code(Code::UnexpectedToken, message)
+    }
+    /// A fault at the current token.
+    fn err_code(&self, code: Code, message: String) -> ParseError {
+        Diagnostic::at(code, self.path.clone(), self.span(), message)
+    }
+    /// A fault at a place.
+    fn err_at(&self, code: Code, span: Span, message: String) -> ParseError {
+        Diagnostic::at(code, self.path.clone(), span, message)
+    }
+    /// A close that is missing. When the statement or file ends first, the
+    /// open is the root cause and a note points at it.
+    fn expect_close(&mut self, close: &str, open: &str, open_span: Span) -> PResult<()> {
+        if self.eat_punct(close) {
+            return Ok(());
+        }
+        if matches!(self.peek(), Tok::Punct(";" | "}") | Tok::Eof) {
+            return Err(self
+                .err_code(
+                    Code::UnclosedBlock,
+                    format!("expected {close:?}, found {}", self.describe()),
+                )
+                .note(
+                    self.path.clone(),
+                    open_span,
+                    format!("the {open:?} opens here"),
+                ));
+        }
+        Err(self.err_code(
+            Code::ExpressionSyntax,
+            format!("expected {close:?}, found {}", self.describe()),
+        ))
+    }
+    /// A missing token is reported where it belongs: right after the token
+    /// before, not at the token found instead. The message names both.
+    fn err_missing(&self, what: &str) -> ParseError {
+        if self.cur.pos == 0 {
+            return self.err_code(
+                Code::ExpectedToken,
+                format!("expected {what}, found {}", self.describe()),
+            );
+        }
+        self.err_at(
+            Code::ExpectedToken,
+            self.prev_end(),
+            format!(
+                "expected {what} after {}, found {}",
+                self.describe_prev(),
+                self.describe()
+            ),
+        )
+    }
+    /// The position right after the token before the current one.
+    fn prev_end(&self) -> Span {
+        let Some(i) = self.cur.pos.checked_sub(1) else {
+            return self.span();
+        };
+        let t = self.token_at(i);
+        let (text, extra) = match &t.tok {
+            Tok::Ident(s) | Tok::Number(s) | Tok::Block(s) => (s.as_str(), 0),
+            Tok::Quoted(s) | Tok::Str(s) => (s.as_str(), 2),
+            Tok::Punct(p) => (*p, 0),
+            Tok::Eof => return t.span,
+        };
+        let mut line = t.span.line;
+        let mut col = t.span.col;
+        for c in text.chars() {
+            if c == '\n' {
+                line = line.saturating_add(1);
+                col = 1;
+            } else {
+                col = col.saturating_add(1);
+            }
+        }
+        Span {
+            line,
+            col: col.saturating_add(extra),
+        }
+    }
+    fn describe_prev(&self) -> String {
+        let Some(i) = self.cur.pos.checked_sub(1) else {
+            return "start of file".into();
+        };
+        match &self.token_at(i).tok {
+            Tok::Ident(s) | Tok::Quoted(s) => format!("{s:?}"),
+            Tok::Number(s) => format!("number {s}"),
+            Tok::Str(s) => format!("string {s:?}"),
+            Tok::Block(_) => "block comment".into(),
+            Tok::Punct(p) => format!("{p:?}"),
+            Tok::Eof => "end of file".into(),
         }
     }
     fn describe(&self) -> String {
@@ -730,14 +813,18 @@ impl Parser {
     /// A name: a plain word that is not a keyword, or a quoted name.
     fn ident(&mut self) -> PResult<String> {
         match self.peek().clone() {
-            Tok::Ident(s) if self.reserved(&s) => Err(self.err(format!(
-                "\"{s}\" is a keyword, not a name: write '{s}' to use it as a name"
-            ))),
+            Tok::Ident(s) if self.reserved(&s) => Err(self.err_code(
+                Code::KeywordAsName,
+                format!("\"{s}\" is a keyword, not a name: write '{s}' to use it as a name"),
+            )),
             Tok::Ident(s) | Tok::Quoted(s) => {
                 self.bump();
                 Ok(s)
             }
-            _ => Err(self.err(format!("expected a name, found {}", self.describe()))),
+            _ => Err(self.err_code(
+                Code::ExpectedToken,
+                format!("expected a name, found {}", self.describe()),
+            )),
         }
     }
 
@@ -748,7 +835,10 @@ impl Parser {
                 self.bump();
                 Ok(s)
             }
-            _ => Err(self.err(format!("expected a word, found {}", self.describe()))),
+            _ => Err(self.err_code(
+                Code::ExpectedToken,
+                format!("expected a word, found {}", self.describe()),
+            )),
         }
     }
 
@@ -827,7 +917,10 @@ impl Parser {
             self.package()?
         } else if self.is_kw("import") {
             if visibility.is_none() {
-                return Err(self.err("an import needs \"public\" or \"private\" before it".into()));
+                return Err(self.err_code(
+                    Code::ImportNeedsVisibility,
+                    "an import needs \"public\" or \"private\" before it".into(),
+                ));
             }
             self.import()?
         } else if self.is_kw("alias") {
@@ -890,7 +983,10 @@ impl Parser {
                     el.import_scope = "*".into();
                 }
             } else {
-                return Err(self.err("expected \"*\" or \"**\" after \"::\" in import".into()));
+                return Err(self.err_code(
+                    Code::ExpectedToken,
+                    "expected \"*\" or \"**\" after \"::\" in import".into(),
+                ));
             }
         }
         while self.is_punct("[") {
@@ -911,7 +1007,7 @@ impl Parser {
         el.name = Some(self.name_with_short()?);
         el.short_name = self.last_short.take();
         if !self.eat_kw("for") {
-            return Err(self.err("expected \"for\" in alias".into()));
+            return Err(self.err_code(Code::ExpectedToken, "expected \"for\" in alias".into()));
         }
         let name = self.qname()?;
         el.refs.push(Reference {
@@ -975,7 +1071,7 @@ impl Parser {
             }
         }
         if !self.eat_kw("language") {
-            return Err(self.err("expected \"language\"".into()));
+            return Err(self.err_code(Code::ExpectedToken, "expected \"language\"".into()));
         }
         self.string()?;
         self.block()?;
@@ -988,7 +1084,10 @@ impl Parser {
                 self.bump();
                 Ok(s)
             }
-            _ => Err(self.err(format!("expected a string, found {}", self.describe()))),
+            _ => Err(self.err_code(
+                Code::ExpectedToken,
+                format!("expected a string, found {}", self.describe()),
+            )),
         }
     }
 
@@ -998,10 +1097,10 @@ impl Parser {
                 self.bump();
                 Ok(s)
             }
-            _ => Err(self.err(format!(
-                "expected a block comment, found {}",
-                self.describe()
-            ))),
+            _ => Err(self.err_code(
+                Code::ExpectedToken,
+                format!("expected a block comment, found {}", self.describe()),
+            )),
         }
     }
 
@@ -1143,7 +1242,9 @@ impl Parser {
                 && s != "ref"
                 && (KERML_FEATURES.contains(&s.as_str()) || USAGE_KINDS.contains(&s.as_str()))
             {
-                return Err(self.err(format!(
+                return Err(self.err_code(
+                    Code::MetadataBodyRedefinesOnly,
+                    format!(
                     "a metadata body holds redefinitions only: write \":>> name = value\", not \"{s} name = value\""
                 )));
             }
@@ -1330,7 +1431,8 @@ impl Parser {
                             || (kind == "binding" && matches!(self.peek_at(1), Tok::Punct("=")))));
                 // KerML writes `succession a then b`. SysML needs `first`.
                 if !self.kerml && kind == "succession" && self.is_kw_at(1, "then") {
-                    return Err(self.err(
+                    return Err(self.err_code(
+                        Code::SuccessionNeedsFirst,
                         "a succession names its source after \"first\": succession first a then b"
                             .into(),
                     ));
@@ -1519,7 +1621,7 @@ impl Parser {
                 if TAIL_WORDS.contains(&w.as_str())
                     || matches!(w.as_str(), "ordered" | "nonunique") => {}
             Tok::Punct("(" | "=" | ":=") => {}
-            _ => return Err(self.err(format!("unexpected {} after a usage", self.describe()))),
+            _ => return Err(self.err_missing("\";\" or \"{\"")),
         }
         self.scan_targets(el)
     }
@@ -1531,7 +1633,12 @@ impl Parser {
         let mut last_word = String::new();
         loop {
             match self.peek() {
-                Tok::Eof => return Err(self.err("unexpected end of file in a statement".into())),
+                Tok::Eof => {
+                    return Err(self.err_code(
+                        Code::ExpectedToken,
+                        "expected \";\" before the end of the file, in a statement".into(),
+                    ))
+                }
                 Tok::Punct(";") if depth == 0 => return Ok(()),
                 Tok::Punct("{") if depth == 0 => return Ok(()),
                 Tok::Punct("}") if depth == 0 => return Ok(()),
@@ -1870,7 +1977,10 @@ impl Parser {
                     });
                 }
                 if !self.eat_kw("in") {
-                    return Err(self.err(format!("expected \"in\", found {}", self.describe())));
+                    return Err(self.err_code(
+                        Code::ExpectedToken,
+                        format!("expected \"in\", found {}", self.describe()),
+                    ));
                 }
                 el.members.push(var);
                 el.value = Some(Box::new(self.expr()?));
@@ -1964,7 +2074,10 @@ impl Parser {
             self.expect_punct("?")?;
             let a = self.expr()?;
             if !self.eat_kw("else") {
-                return Err(self.err(format!("expected \"else\", found {}", self.describe())));
+                return Err(self.err_code(
+                    Code::ExpressionSyntax,
+                    format!("expected \"else\", found {}", self.describe()),
+                ));
             }
             let b = self.expr()?;
             return Ok(Expr::Conditional(Box::new(c), Box::new(a), Box::new(b)));
@@ -2068,7 +2181,10 @@ impl Parser {
                             self.bump();
                             e = Expr::Metadata(q);
                         } else {
-                            return Err(self.err("`.metadata` needs an element reference".into()));
+                            return Err(self.err_code(
+                                Code::ExpressionSyntax,
+                                "`.metadata` needs an element reference".into(),
+                            ));
                         }
                     }
                     Tok::Ident(_) | Tok::Quoted(_) => {
@@ -2111,15 +2227,17 @@ impl Parser {
                 },
                 Tok::Punct("#") if matches!(self.peek_at(1), Tok::Punct("(")) => {
                     self.bump();
+                    let open_span = self.span();
                     self.bump();
                     let i = self.sequence()?;
-                    self.expect_punct(")")?;
+                    self.expect_close(")", "(", open_span)?;
                     e = Expr::Index(Box::new(e), Box::new(i));
                 }
                 Tok::Punct("[") => {
+                    let open_span = self.span();
                     self.bump();
                     let i = self.sequence()?;
-                    self.expect_punct("]")?;
+                    self.expect_close("]", "[", open_span)?;
                     e = Expr::Bracket(Box::new(e), Box::new(i));
                 }
                 Tok::Punct("->") => {
@@ -2132,10 +2250,13 @@ impl Parser {
                     } else if matches!(self.peek(), Tok::Ident(_) | Tok::Quoted(_)) {
                         ArrowArg::Function(self.qname()?)
                     } else {
-                        return Err(self.err(format!(
-                            "expected a body, arguments or a function after \"->\", found {}",
-                            self.describe()
-                        )));
+                        return Err(self.err_code(
+                            Code::ExpressionSyntax,
+                            format!(
+                                "expected a body, arguments or a function after \"->\", found {}",
+                                self.describe()
+                            ),
+                        ));
                     };
                     e = Expr::Arrow(Box::new(e), f, arg);
                 }
@@ -2173,12 +2294,13 @@ impl Parser {
                 Ok(Expr::Infinity)
             }
             Tok::Punct("(") => {
+                let open_span = self.span();
                 self.bump();
                 if self.eat_punct(")") {
                     return Ok(Expr::Null);
                 }
                 let e = self.sequence()?;
-                self.expect_punct(")")?;
+                self.expect_close(")", "(", open_span)?;
                 Ok(e)
             }
             Tok::Punct("{") => Ok(Expr::Body(self.body_expression()?)),
@@ -2206,13 +2328,17 @@ impl Parser {
                     Ok(Expr::All(self.qname()?))
                 }
                 "if" | "else" | "implies" | "or" | "xor" | "and" | "istype" | "hastype" | "as"
-                | "meta" | "in" | "then" => {
-                    Err(self.err(format!("unexpected {} in an expression", self.describe())))
-                }
+                | "meta" | "in" | "then" => Err(self.err_code(
+                    Code::ExpressionSyntax,
+                    format!("unexpected {} in an expression", self.describe()),
+                )),
                 _ => self.reference(),
             },
             Tok::Quoted(_) | Tok::Punct("$") => self.reference(),
-            _ => Err(self.err(format!("expected an expression, found {}", self.describe()))),
+            _ => Err(self.err_code(
+                Code::ExpressionSyntax,
+                format!("expected an expression, found {}", self.describe()),
+            )),
         }
     }
 
@@ -2228,6 +2354,7 @@ impl Parser {
 
     /// `( args )` with positional or named arguments.
     fn arguments(&mut self) -> PResult<Vec<Arg>> {
+        let open_span = self.span();
         self.expect_punct("(")?;
         let mut args = Vec::new();
         if self.eat_punct(")") {
@@ -2251,7 +2378,7 @@ impl Parser {
             }
             break;
         }
-        self.expect_punct(")")?;
+        self.expect_close(")", "(", open_span)?;
         Ok(args)
     }
 
@@ -2290,16 +2417,23 @@ impl Parser {
     /// close. The match is computed by the verified `matching_close`.
     fn balanced(&mut self, open: &str, close: &str) -> PResult<()> {
         if !self.is_punct(open) {
-            return Err(self.err(format!("expected {open:?}, found {}", self.describe())));
+            return Err(self.err_code(
+                Code::ExpectedToken,
+                format!("expected {open:?}, found {}", self.describe()),
+            ));
         }
         let start = self.cur.pos;
+        let open_span = self.span();
         let (o, c) = match open {
             "(" => (Class::OpenParen, Class::CloseParen),
             "[" => (Class::OpenBracket, Class::CloseBracket),
             _ => (Class::OpenBrace, Class::CloseBrace),
         };
         if start >= self.classes.len() || self.classes.get(start) != Some(&o) {
-            return Err(self.err(format!("expected {open:?}, found {}", self.describe())));
+            return Err(self.err_code(
+                Code::ExpectedToken,
+                format!("expected {open:?}, found {}", self.describe()),
+            ));
         }
         match matching_close(&self.classes, start, o, c) {
             Some(end) => {
@@ -2309,7 +2443,17 @@ impl Parser {
                 self.cur.bump();
                 Ok(())
             }
-            None => Err(self.err(format!("expected {close:?}, found end of file"))),
+            None => Err(self
+                .err_at(
+                    Code::UnclosedBlock,
+                    self.eof.span,
+                    format!("expected {close:?}, found end of file"),
+                )
+                .note(
+                    self.path.clone(),
+                    open_span,
+                    format!("the {open:?} opens here"),
+                )),
         }
     }
 
@@ -2324,14 +2468,12 @@ impl Parser {
             // The effect of a transition ends where its `then` starts.
             Ok(())
         } else {
-            Err(self.err(format!(
-                "expected \";\" or \"{{\", found {}",
-                self.describe()
-            )))
+            Err(self.err_missing("\";\" or \"{\""))
         }
     }
 
     fn body(&mut self, el: &mut Element, kind: Option<&str>) -> PResult<()> {
+        let open_span = self.span();
         self.expect_punct("{")?;
         el.has_body = true;
         loop {
@@ -2339,7 +2481,12 @@ impl Parser {
                 return Ok(());
             }
             if self.at_eof() {
-                return Err(self.err("expected \"}\", found end of file".into()));
+                return Err(self
+                    .err_code(
+                        Code::UnclosedBlock,
+                        "expected \"}\", found end of file".into(),
+                    )
+                    .note(self.path.clone(), open_span, "the \"{\" opens here"));
             }
             let before = self.pos();
             let m = self.member(kind)?;

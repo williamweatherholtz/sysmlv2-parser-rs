@@ -9,6 +9,7 @@
 //! proved equal to its one-line definition.
 
 use crate::ast::Span;
+use crate::diag::Code;
 use scanml_verified::{digits_end, pair_end, quoted_close, string_close, TextPos};
 
 /// One token.
@@ -42,6 +43,8 @@ pub struct Token {
 /// A fault in the character stream.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LexError {
+    /// The class of fault.
+    pub code: Code,
     /// Where the fault is.
     pub span: Span,
     /// What is wrong.
@@ -159,6 +162,7 @@ pub fn lex(src: &str) -> Result<Vec<Token>, LexError> {
             cur.advance_n(3);
             if cur.skip_through_pair('*', '/').is_none() {
                 return Err(LexError {
+                    code: Code::UnclosedNote,
                     span,
                     message: "multiline note is not closed".into(),
                 });
@@ -176,6 +180,7 @@ pub fn lex(src: &str) -> Result<Vec<Token>, LexError> {
             cur.advance_n(2);
             if cur.skip_through_pair('*', '/').is_none() {
                 return Err(LexError {
+                    code: Code::UnclosedComment,
                     span,
                     message: "block comment is not closed".into(),
                 });
@@ -196,6 +201,7 @@ pub fn lex(src: &str) -> Result<Vec<Token>, LexError> {
             cur.advance();
             let Some(e) = string_close(&chars, cur.pos.i) else {
                 return Err(LexError {
+                    code: Code::UnclosedString,
                     span,
                     message: "string is not closed".into(),
                 });
@@ -213,6 +219,7 @@ pub fn lex(src: &str) -> Result<Vec<Token>, LexError> {
             cur.advance();
             let Some(e) = quoted_close(&chars, cur.pos.i) else {
                 return Err(LexError {
+                    code: Code::UnclosedQuotedName,
                     span,
                     message: "quoted name is not closed".into(),
                 });
@@ -278,6 +285,7 @@ pub fn lex(src: &str) -> Result<Vec<Token>, LexError> {
             }
             None => {
                 return Err(LexError {
+                    code: Code::UnexpectedChar,
                     span,
                     message: format!("unexpected character {c:?}"),
                 });

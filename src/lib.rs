@@ -6,6 +6,7 @@
 
 pub mod ast;
 pub mod checks;
+pub mod diag;
 pub mod expr;
 pub mod gate;
 pub mod lexer;
@@ -18,4 +19,5 @@ pub mod stdlib;
 mod stdlib_files;
 
 pub use ast::{Element, Model, QName, Span};
+pub use diag::{Code, Diagnostic, Note, Rule};
 pub use parser::parse_file;

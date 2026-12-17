@@ -32,7 +32,7 @@ fn unresolved(files: &[(&str, &str)]) -> Vec<String> {
     models.extend(lib);
     scanml::resolve::check_scoped(&models, n)
         .iter()
-        .map(|u| format!("{} {}", u.message, u.name))
+        .map(|u| u.message.clone())
         .collect()
 }
 
@@ -193,7 +193,7 @@ fn an_untyped_usage_bound_to_a_feature_has_that_features_members() {
         }\n}";
     assert_eq!(
         unresolved(&[("e1.sysml", src)]),
-        vec!["unresolved name grind.nope"]
+        vec!["grind has no member nope"]
     );
 }
 
@@ -217,7 +217,7 @@ fn a_connector_end_has_the_members_of_what_it_connects() {
         }\n}";
     assert_eq!(
         unresolved(&[("e2.sysml", src)]),
-        vec!["unresolved name source.nope"]
+        vec!["source has no member nope"]
     );
 }
 
@@ -237,7 +237,7 @@ fn a_declared_end_binds_in_declaration_order() {
         }\n}";
     assert_eq!(
         unresolved(&[("d.sysml", src)]),
-        vec!["unresolved name a.nope"]
+        vec!["a has no member nope"]
     );
 }
 
@@ -253,8 +253,8 @@ fn a_root_package_may_not_shadow_a_standard_library_package() {
     assert_eq!(
         out,
         vec![
-            "root package shadows the standard library package Ports",
-            "root package shadows the standard library package Connections",
+            "root package Ports shadows the standard library package",
+            "root package Connections shadows the standard library package",
         ]
     );
     assert_eq!(
@@ -274,7 +274,10 @@ fn a_statement_target_must_be_a_usage() {
         requirement r : R;\n\
         part def P { satisfy r; }\n\
         part def Q { satisfy R; }\n}";
-    assert_eq!(unresolved(&[("s.sysml", src)]), vec!["unresolved name R"]);
+    assert_eq!(
+        unresolved(&[("s.sysml", src)]),
+        vec!["R names a definition, a statement target must be a usage"]
+    );
 }
 
 #[test]
@@ -284,7 +287,7 @@ fn a_render_target_must_resolve() {
     let src = "package V { view def A { render Nowhere::asSatisfactionMatrix; } view def B { render Views::asTreeDiagram; } }";
     assert_eq!(
         unresolved(&[("r.sysml", src)]),
-        vec!["unresolved name Nowhere::asSatisfactionMatrix"]
+        vec!["namespace Nowhere is not defined in any file or library: 1 reference"]
     );
 }
 

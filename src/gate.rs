@@ -1,10 +1,11 @@
-//! The checks a pre-commit hook runs. Each check returns faults as lines
-//! `path:line:col: message`. The gate passes when no check returns a fault.
+//! The checks a pre-commit hook runs. Each check returns `Diagnostic`s. The
+//! gate passes when no check returns one.
 //!
 //! The policy is given, not assumed: which directories hold library packages,
 //! which hold content without definitions, and which files are append-only.
 
 use crate::ast::{Element, Kind, Model};
+use crate::diag::{Code, Diagnostic, Rule};
 use crate::parser::parse_file;
 use crate::resolve;
 use crate::stdlib;
@@ -138,13 +139,17 @@ pub fn git(root: &Path, args: &[&str]) -> Result<String, String> {
 /// embedded copy, so a name such as `ScalarValues::Real` resolves for real.
 /// Returns the fault lines.
 #[must_use]
-pub fn run(sources: &[Source], policy: &Policy, staged_diffs: &[(String, String)]) -> Vec<String> {
+pub fn run(
+    sources: &[Source],
+    policy: &Policy,
+    staged_diffs: &[(String, String)],
+) -> Vec<Diagnostic> {
     let mut faults = Vec::new();
     let mut models = Vec::new();
     for s in sources {
         match parse_file(&s.path, &s.text) {
             Ok(m) => models.push(m),
-            Err(e) => faults.push(format!("{}:{e}", s.path)),
+            Err(e) => faults.push(e),
         }
     }
     if !faults.is_empty() {
@@ -156,13 +161,9 @@ pub fn run(sources: &[Source], policy: &Policy, staged_diffs: &[(String, String)
     let n = models.len();
     match stdlib::load(&stdlib::roots_needed(&models)) {
         Ok(lib) => models.extend(lib),
-        Err(e) => return vec![e],
+        Err(e) => return vec![Diagnostic::file(Code::Io, "", e)],
     }
-    faults.extend(
-        resolve::check_names(&models, n, policy.expressions.names)
-            .iter()
-            .map(ToString::to_string),
-    );
+    faults.extend(resolve::check_names(&models, n, policy.expressions.names));
     faults.extend(checks::run(&models, policy));
     for (path, diff) in staged_diffs {
         faults.extend(check_append_only(path, diff));
@@ -179,7 +180,7 @@ fn under(path: &str, dirs: &[String]) -> bool {
 
 /// A library directory holds library packages and no content. A content
 /// directory holds packages and no definitions.
-fn check_homes(models: &[Model], policy: &Policy) -> Vec<String> {
+fn check_homes(models: &[Model], policy: &Policy) -> Vec<Diagnostic> {
     let mut faults = Vec::new();
     for m in models {
         let in_library = under(&m.path, &policy.dirs.library);
@@ -193,22 +194,17 @@ fn check_homes(models: &[Model], policy: &Policy) -> Vec<String> {
                 (Kind::Package, _, true) => {}
                 (Kind::Comment, _, _) => {}
                 (Kind::Package, true, _) => {
-                    faults.push(format!(
-                        "{}:{}:{}: a library directory holds library packages only",
-                        m.path, r.span.line, r.span.col
+                    faults.push(home(
+                        m,
+                        r,
+                        "a library directory holds library packages only",
                     ));
                 }
                 (Kind::LibraryPackage, _, true) => {
-                    faults.push(format!(
-                        "{}:{}:{}: a content directory holds no library package",
-                        m.path, r.span.line, r.span.col
-                    ));
+                    faults.push(home(m, r, "a content directory holds no library package"));
                 }
                 _ => {
-                    faults.push(format!(
-                        "{}:{}:{}: a top-level element must be a package",
-                        m.path, r.span.line, r.span.col
-                    ));
+                    faults.push(home(m, r, "a top-level element must be a package"));
                 }
             }
         }
@@ -216,7 +212,11 @@ fn check_homes(models: &[Model], policy: &Policy) -> Vec<String> {
             for r in &m.roots {
                 r.walk(&mut |e: &Element| {
                     if e.is_definition() {
-                        faults.push(format!("{}:{}:{}: a definition belongs in a library directory, not a content directory", m.path, e.span.line, e.span.col));
+                        faults.push(home(
+                            m,
+                            e,
+                            "a definition belongs in a library directory, not a content directory",
+                        ));
                     }
                 });
             }
@@ -225,16 +225,22 @@ fn check_homes(models: &[Model], policy: &Policy) -> Vec<String> {
     faults
 }
 
-fn check_root_names(models: &[Model]) -> Vec<String> {
+fn home(m: &Model, el: &Element, msg: &str) -> Diagnostic {
+    Diagnostic::at(Code::Policy(Rule::Homes), m.path.clone(), el.span, msg)
+}
+
+fn check_root_names(models: &[Model]) -> Vec<Diagnostic> {
     let mut seen: HashMap<String, String> = HashMap::new();
     let mut faults = Vec::new();
     for m in models {
         for r in &m.roots {
             if let Some(n) = &r.name {
                 if let Some(first) = seen.get(n) {
-                    faults.push(format!(
-                        "{}:{}:{}: root package {n} is already defined in {first}",
-                        m.path, r.span.line, r.span.col
+                    faults.push(Diagnostic::at(
+                        Code::Policy(Rule::RootNames),
+                        m.path.clone(),
+                        r.span,
+                        format!("root package {n} is already defined in {first}"),
                     ));
                 } else {
                     seen.insert(n.clone(), m.path.clone());
@@ -248,7 +254,7 @@ fn check_root_names(models: &[Model]) -> Vec<String> {
 /// A staged diff of an append-only file may add lines only. The closing
 /// brace of the package may move.
 #[must_use]
-pub fn check_append_only(path: &str, diff: &str) -> Vec<String> {
+pub fn check_append_only(path: &str, diff: &str) -> Vec<Diagnostic> {
     let mut faults = Vec::new();
     for line in diff.lines() {
         if line.starts_with("---") {
@@ -263,9 +269,13 @@ pub fn check_append_only(path: &str, diff: &str) -> Vec<String> {
             if kept.is_empty() || kept == b"}" {
                 continue;
             }
-            faults.push(format!(
-                "{path}: append-only, a line was removed or changed: {}",
-                String::from_utf8_lossy(kept)
+            faults.push(Diagnostic::file(
+                Code::Policy(Rule::AppendOnly),
+                path,
+                format!(
+                    "append-only, a line was removed or changed: {}",
+                    String::from_utf8_lossy(kept)
+                ),
             ));
         }
     }

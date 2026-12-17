@@ -113,7 +113,13 @@ fn error(text: &str) -> String {
     let src = format!("package P {{ attribute x = {text}; }}");
     match scanml::parse_file("t.sysml", &src) {
         Ok(_) => panic!("{text} parsed"),
-        Err(e) => e.to_string(),
+        Err(e) => format!(
+            "{}{}",
+            e.span
+                .map(|s| format!("{}:{}: ", s.line, s.col))
+                .unwrap_or_default(),
+            e.message
+        ),
     }
 }
 

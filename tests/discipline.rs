@@ -93,6 +93,9 @@ fn run_with(policy: &str, files: &[(&str, &str)]) -> Vec<String> {
     let policy = Policy::parse(policy).unwrap();
     let sources: Vec<Source> = files.iter().map(|(p, t)| src(p, t)).collect();
     gate::run(&sources, &policy, &[])
+        .iter()
+        .map(ToString::to_string)
+        .collect()
 }
 
 fn run(body: &str) -> Vec<String> {
@@ -751,20 +754,24 @@ fn a_removed_line_with_a_carriage_return_is_refused() {
 #[test]
 fn a_removed_blank_or_closing_brace_is_allowed() {
     let faults = check_append_only("d.sysml", "-\n-   \n-}\n-  }  \n+}\n");
-    assert_eq!(faults, [] as [String; 0]);
+    assert!(faults.is_empty(), "{faults:?}");
 }
 
 #[test]
 fn a_diff_header_is_not_a_removed_line() {
     let faults = check_append_only("d.sysml", "--- a/d.sysml\n+++ b/d.sysml\n+part x;\n");
-    assert_eq!(faults, [] as [String; 0]);
+    assert!(faults.is_empty(), "{faults:?}");
 }
 
 #[test]
 fn a_moved_line_is_refused() {
     let faults = check_append_only("d.sysml", "-part a;\n part b;\n+part a;\n");
     assert_eq!(faults.len(), 1);
-    assert!(faults[0].contains("part a;"));
+    assert!(faults[0].message.contains("part a;"));
+    assert_eq!(
+        faults[0].code,
+        scanml::Code::Policy(scanml::Rule::AppendOnly)
+    );
 }
 
 #[test]
