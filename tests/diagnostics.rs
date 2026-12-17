@@ -627,3 +627,15 @@ fn every_code_id_is_stable() {
         assert_eq!(c.id(), id);
     }
 }
+
+#[test]
+fn a_redefinition_under_a_type_whose_base_is_unresolved_is_not_reported() {
+    // The base definition is missing: one fault for it, none for the
+    // redefinitions that would have found their target in it.
+    let src = "package P { requirement def Base :> Nowhere; requirement r : Base { attribute :>> source = \"x\"; attribute :>> rationale = \"y\"; } }";
+    let models = vec![parse_file("m.sysml", src).unwrap()];
+    let d = scanml::resolve::check_with_redefinitions(&models, 1);
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert_eq!(d[0].code, Code::UnresolvedName);
+    assert!(d[0].message.contains("Nowhere"), "{d:?}");
+}

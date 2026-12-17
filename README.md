@@ -42,7 +42,8 @@ Always:
 - Every name inside an expression names a feature in scope, a parameter or local of an enclosing body, or a standard library element. `[expressions] names = false` turns this off.
 - Every redefinition `:>>` and subsetting `:>` names a feature in scope or inherited, when `[names] redefinitions = true`. Off by default. See [`[names]`](#names).
 - Two root packages never share a name, and no root package takes the name of a standard library package.
-- The grammar as the pilot implementation reads it: an import carries `public` or `private`, a keyword is a name only when quoted, a SysML `succession` names its source after `first`, a metadata usage body holds redefinitions only.
+- The grammar as the pilot implementation reads it: an import carries `public` or `private`, a keyword is a name only when quoted, a SysML `succession` names its source after `first`, a metadata usage body holds redefinitions only. A KerML kind or relation word such as `type`, `feature` or `inverse` is a name in a SysML file.
+- Every feature named with `::` through a usage or a definition, in an expression or a flow end, is accessible. The crossed type is the context, a scope that encloses it, a base of one of those, or the type of an enclosing invocation: the pilot's `FeatureUtil.canAccess`. An enumeration value, a variant and a nested definition are named with `::` by design. The operand of `meta`, a metadata access `@X::f` and a `filter` name elements, not features, and are exempt. Fault `N006`.
 
 Under the policy file, see below.
 
@@ -235,7 +236,7 @@ Every fault is one `Diagnostic`: a stable code, a place, a message for people, a
 |---|---|---|
 | `L001` to `L005` | Lexer: an unclosed note, comment, string or quoted name, an unexpected character. | `L003 unclosed string` |
 | `S001` to `S008` | Syntax: an expected token, an unexpected token, a keyword as a name, an import without a visibility word, a metadata body that holds more than redefinitions, a `succession` without `first`, an unclosed block, an expression fault. | `S001 expected ";" or "{" after "A", found "part"` |
-| `N001` to `N005` | Names: an unknown namespace, a missing member, an unresolved name, an import that names nothing, a root package that shadows the standard library. | `N002 ISQ has no member informationEntropy` |
+| `N001` to `N006` | Names: an unknown namespace, a missing member, an unresolved name, an import that names nothing, a root package that shadows the standard library, a feature reached with `::` that the context cannot access. | `N002 ISQ has no member informationEntropy` |
 | `R001` to `R016` | Policy: one code per rule, in the order of the tables above. | `R003 part p has no type` |
 | `X001`, `X002` | Environment: a file that does not read, a policy that does not parse. | |
 
@@ -284,8 +285,17 @@ The OMG pilot implementation is the reference reading of the grammar. Each row i
 | A root package may not shadow the standard library | `import Ports::*` finds the library `Ports` | `a_root_package_may_not_shadow_a_standard_library_package` |
 | A statement target is a usage | `Couldn't resolve reference to Feature` on a `satisfy` of a definition | `a_statement_target_must_be_a_usage` |
 | A `render` target resolves | `Couldn't resolve reference to Feature 'Spec42ViewRenderings::asSatisfactionMatrix'` | `a_render_target_must_resolve` |
+| A KerML word is a name in a SysML file | 0 issues for `attribute inverse : String;` | `a_kerml_relation_word_is_a_name_in_a_sysml_file` |
+| A qualified flow end parses, then is not accessible | `Cannot identify flow end (use dot notation)` | `a_qualified_flow_end_parses_and_is_not_accessible` |
+| `::` after a chain names an enumeration value | 0 issues for `cu.charging::a`, `Must be a valid feature` for an attribute | `a_qualified_segment_after_a_chain_names_an_enumeration_value` |
+| `::` through a usage in an expression | `Must be an accessible feature (use dot notation for nesting)` | `a_qualified_name_through_a_usage_is_not_accessible` |
+| Accessibility follows `FeatureUtil.canAccess` | 0 issues through an enclosing scope, a base, an invocation type, a variant, `meta`; the error otherwise | `accessibility_follows_the_pilots_can_access_rule` |
+| A metadata prefix takes a short name | 0 issues for `#SO <'OBJ-B1'> 'Market Leader' { }` | `a_metadata_prefix_takes_a_short_name_without_a_kind_word` |
+| A unit takes no `@`, `id` is not a keyword | `no viable alternative at input '['`, `no viable alternative at input ''1''` | `a_unit_takes_no_at_sign_and_id_is_not_a_keyword` |
 
 The pilot and scanml differ in two known places. The pilot finds `USCU`, the short name of `USCustomaryUnits`, only when that file is loaded by its long name, because its library index has no entry for the short name. scanml resolves the short name. The pilot always checks redefinition and subsetting targets. scanml checks them under `[names] redefinitions = true`, off by default. Pilot verdicts on the shapes this check depends on, each repeated in `tests/diagnostics.rs`: a bare `variant x;` references the same-named usage in scope and errors without it, an `objective` redefines the inherited objective whatever its name, and a statement body such as `satisfy r { }` sees the members of its target.
+
+Sixteen community repositories, 747 files and 6.8 MiB, run through both. Every file parses, or fails on a shape the pilot refuses too: a bare `import`, a keyword as a name, a unit after `@`, `&&`, `usecase`, `id` before a name, `alias X as Y`. The repositories: the SysML v2 MasterClass, the elan8 drone and robot vacuum cleaner, the sysmlv2-book coffee machine, the cnscockburn ship, the Airbus Apollo 11 model, the Sensmetry advent calendar, the MBSE4U Batmobile, SYSMOD and PLEML, the GfSE models and vacuum cleaner robot, Galois HARDENS, Loonwerks INSPECTA, DE4SDV and the SysML v2 AADL library. What stays unresolved after that is in the models: a library they import and do not ship, a `::` the pilot refuses, a name no file declares.
 
 ## Correctness
 
@@ -294,7 +304,7 @@ The pilot and scanml differ in two known places. The pilot finds `USCU`, the sho
 | Verified kernel, `verified/` | The bracket matcher returns the first index where nesting depth returns to zero, and always stops. The token cursor never passes the last token. The text position advances one character and keeps line and column consistent. The scans that end a string, a quoted name, a comment and a digit run each equal a one-line recursive definition of what they find, and always stop. The trim of an append-only diff line returns bounds whose outside is blank and whose ends are not. | Verus proves every `ensures`: `cargo verus verify -p scanml-verified`. CI runs it. The lexer and the append-only check call these functions, not copies. |
 | Parser | No panic and no infinite loop on any input. | Clippy denies indexing, slicing, unchecked arithmetic, `unwrap`, `expect` and `panic`. A progress guard refuses a body member that consumes no token. `tests/robustness.rs` runs random bytes, token soups, mutated models and deep nesting. |
 | Expressions | Each construct builds the tree the KerML grammar gives it. | `tests/expr.rs` checks the tree of every operator, precedence level, associativity, literal, postfix form, body and error against an S-expression. |
-| Grammar | Accepts the language. | `tests/corpus.rs` parses every file of the release corpus at commit `15e8a465`: 310 `.sysml`, 94 `.kerml`. Four community repositories parse whole, 259 files, and `tests/parser.rs` holds one test per shape they added: the SysML v2 MasterClass models by Bruce Douglass, the elan8 drone, the sysmlv2-book coffee machine, the cnscockburn ship. |
+| Grammar | Accepts the language. | `tests/corpus.rs` parses every file of the release corpus at commit `15e8a465`: 310 `.sysml`, 94 `.kerml`. Sixteen community repositories, 747 files, parse or fail where the pilot fails them, and `tests/parser.rs` and `tests/reference.rs` hold one test per shape they added. |
 | Resolver | Finds every declared element the corpus names. | `tests/corpus.rs` resolves every typing, specialization, import, connector end, redefinition, subsetting and expression name of the corpus: the library alone, each example folder with the library, and the training and validation sets each as one project with the library. Zero unresolved names outside the seven KerML `KNOWN_GAPS`. |
 
 The grammar itself is not proved. The verified kernel covers the scanning primitives the lexer's and the parser's bounds and termination rest on. The parser's recursive descent, the resolver's lookups and the policy checks are tested, not proved: their specifications are the SysML v2 grammar and the policy, which have no formal statement to prove against.

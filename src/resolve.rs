@@ -47,6 +47,8 @@ enum MissRole {
     Name,
     /// A statement target that resolves to a definition, not a usage.
     TargetIsDefinition,
+    /// A feature named with `::` through a usage, and not an enumeration value.
+    Inaccessible,
 }
 
 /// One import of a scope: the target as written, the scope suffix (``, `*`,
@@ -76,6 +78,9 @@ struct Scope {
     /// For a metadata definition: the `baseType` its semantic metadata
     /// names, so `#tag x` subsets that feature.
     base_type: Option<QName>,
+    /// A `variant` usage: a choice of a variation, named like an
+    /// enumeration value.
+    is_variant: bool,
 }
 
 /// The symbol table of a set of models.
@@ -133,6 +138,7 @@ impl Resolver {
                 is_end: false,
                 ends: Vec::new(),
                 base_type: None,
+                is_variant: false,
             });
             ix.file_scopes.insert(file);
             for r in &m.roots {
@@ -189,6 +195,7 @@ impl Resolver {
                 is_end: true,
                 ends: Vec::new(),
                 base_type: None,
+                is_variant: false,
             });
             if let Some(s) = self.scopes.get_mut(owner) {
                 s.members.insert(name, sid);
@@ -460,6 +467,7 @@ impl Resolver {
             is_end: el.prefixes.iter().any(|p| p == "end"),
             ends,
             base_type: None,
+            is_variant: el.prefixes.iter().any(|p| p == "variant"),
         });
         self.ids.insert(std::ptr::from_ref(el) as usize, id);
         if let Some(name) = name {
@@ -587,6 +595,122 @@ impl Resolver {
     /// Whether a connector end or statement target names a feature.
     pub fn feature_resolves(&self, from: Option<usize>, name: &QName) -> bool {
         self.feature(from, name).is_some() || self.standard_not_loaded(name)
+    }
+
+    /// Whether a feature path reaches its target with `::` through a usage
+    /// or a definition that the reference cannot access. The pilot's rule,
+    /// `FeatureUtil.canAccess`: the crossed type must be a featuring type
+    /// of the context, so the context itself, a scope that encloses it, or
+    /// a base of one of those, and inside an invocation `X(...)` the type
+    /// `X`. The pilot refuses the rest in an expression, "Must be an
+    /// accessible feature (use dot notation for nesting)", and in a flow
+    /// end, "Cannot identify flow end (use dot notation)". An enumeration
+    /// value, a variant and a nested definition are named with `::` by
+    /// design. Pilot probes p2, p5, p6, p10, p11, p12, v1 to v10, n1 to n3.
+    pub fn inaccessible(&self, from: Option<usize>, name: &QName, invoke: Option<usize>) -> bool {
+        let Some(first) = name.parts.first() else {
+            return false;
+        };
+        let single = QName {
+            parts: vec![first.clone()],
+            chain: Vec::new(),
+            span: name.span,
+        };
+        let Some(mut id) = self.resolve(from, &single) else {
+            return false;
+        };
+        let mut allowed = HashSet::new();
+        let mut stack: Vec<usize> = invoke.into_iter().collect();
+        let mut s = from;
+        while let Some(x) = s {
+            stack.push(x);
+            s = self.parent_of(x);
+        }
+        while let Some(x) = stack.pop() {
+            if allowed.insert(x) {
+                stack.extend(self.base_scopes(x));
+            }
+        }
+        let mut crossed = false;
+        for part in name.parts.iter().skip(1) {
+            crossed |= self.is_nested_scope(id) && !allowed.contains(&id);
+            let Some(next) = self.lookup_member(id, part, true) else {
+                return false;
+            };
+            id = next;
+        }
+        for seg in &name.chain {
+            let mut parts = seg.split("::");
+            let Some(head) = parts.next() else {
+                return false;
+            };
+            let Some(mut cur) = self.lookup_member(id, head, true) else {
+                return false;
+            };
+            for p in parts {
+                crossed |= self.is_nested_scope(cur) && !allowed.contains(&cur);
+                let Some(next) = self.lookup_member(cur, p, false) else {
+                    return false;
+                };
+                cur = next;
+            }
+            id = cur;
+        }
+        crossed && !self.is_enum_value(id) && !self.is_variant(id) && !self.is_definition(id)
+    }
+
+    /// Whether a scope, or a base of it at any depth, has a typing or
+    /// specialization that resolves to nothing. A redefinition under such
+    /// a scope is not reported: the broken base is the root cause.
+    pub fn base_chain_broken(&self, id: usize) -> bool {
+        let mut seen = HashSet::new();
+        let mut stack = vec![id];
+        while let Some(x) = stack.pop() {
+            if !seen.insert(x) {
+                continue;
+            }
+            let Some(s) = self.scopes.get(x) else {
+                continue;
+            };
+            let from = s.parent.or(Some(x));
+            if s.typings
+                .iter()
+                .chain(s.specializations.iter())
+                .any(|t| !self.resolves(from, t))
+            {
+                return true;
+            }
+            stack.extend(self.base_scopes(x));
+        }
+        false
+    }
+
+    fn is_definition(&self, id: usize) -> bool {
+        matches!(
+            self.scopes.get(id).map(|s| &s.kind),
+            Some(Kind::Definition(_))
+        )
+    }
+
+    /// A usage or a definition: a scope whose members are features of it.
+    fn is_nested_scope(&self, id: usize) -> bool {
+        matches!(
+            self.scopes.get(id).map(|s| &s.kind),
+            Some(Kind::Usage(_) | Kind::Definition(_))
+        )
+    }
+
+    fn is_variant(&self, id: usize) -> bool {
+        self.scopes.get(id).is_some_and(|s| s.is_variant)
+    }
+
+    /// A member of an `enum def`, or of an `enum` usage with its own values.
+    fn is_enum_value(&self, id: usize) -> bool {
+        self.scopes
+            .get(id)
+            .and_then(|s| s.parent)
+            .and_then(|p| self.scopes.get(p))
+            .is_some_and(|p| matches!(&p.kind, Kind::Definition(k) | Kind::Usage(k) if k == "enum"))
     }
 
     /// Whether a redefinition or subsetting target names a feature other
@@ -1220,7 +1344,9 @@ pub fn check_names_with(
                 // under it fails with it: that is the typing's fault, so it
                 // is not reported again.
                 RefRole::Redefinition | RefRole::Subsetting if redefinitions => {
-                    let owner_failed = scope.is_some_and(|sc| failed_typing.borrow().contains(&sc));
+                    let owner_failed = scope.is_some_and(|sc| {
+                        failed_typing.borrow().contains(&sc) || ix.base_chain_broken(sc)
+                    });
                     owner_failed || ix.redefinition_resolves(scope, own, el.name.is_none(), &r.name)
                 }
                 // `expose P::*` names a namespace or a member.
@@ -1253,7 +1379,14 @@ pub fn check_names_with(
                     if !hit && any {
                         role = MissRole::TargetIsDefinition;
                     }
-                    hit
+                    let flow_end = matches!(&el.kind, Kind::Usage(k) if k == "flow" || k == "succession flow")
+                        || matches!(&el.kind, Kind::Relationship(k) if k == "flow");
+                    if hit && flow_end && ix.inaccessible(own.or(scope), &r.name, None) {
+                        role = MissRole::Inaccessible;
+                        false
+                    } else {
+                        hit
+                    }
                 }
                 _ => true,
             };
@@ -1294,6 +1427,8 @@ pub fn check_names_with(
                 from: [own.or(scope), scope],
                 locals: Vec::new(),
                 out: &mut misses,
+                in_meta: matches!(&el.kind, Kind::Relationship(k) if k == "filter"),
+                invoke: None,
             };
             ex.expr(v);
         }
@@ -1326,6 +1461,15 @@ fn explain(ix: &Resolver, misses: &[Miss]) -> Vec<Diagnostic> {
     for m in misses {
         match m.role {
             MissRole::Import => {}
+            MissRole::Inaccessible => rest.push(Diagnostic::at(
+                Code::NotAccessible,
+                m.path.clone(),
+                m.name.span,
+                format!(
+                    "{} reaches a nested feature with \"::\", use dot notation: only an enumeration value may be named that way",
+                    m.name.text()
+                ),
+            )),
             MissRole::TargetIsDefinition => rest.push(Diagnostic::at(
                 Code::UnresolvedName,
                 m.path.clone(),
@@ -1482,6 +1626,13 @@ struct ExprCheck<'a> {
     from: [Option<usize>; 2],
     locals: Vec<String>,
     out: &'a mut Vec<Miss>,
+    /// Inside the operand of `meta`, a metadata access `@X::f`, or a
+    /// `filter`: an element reference, not a feature access, so the
+    /// accessibility rule does not apply. Pilot v4, corpus Filtering.kerml.
+    in_meta: bool,
+    /// The type of the enclosing invocation `X(...)`: its features are
+    /// accessible from the arguments. Pilot n1.
+    invoke: Option<usize>,
 }
 
 impl ExprCheck<'_> {
@@ -1492,6 +1643,21 @@ impl ExprCheck<'_> {
             }
         }
         let ok = self.from.iter().any(|f| self.ix.feature_resolves(*f, q));
+        if ok
+            && !self.in_meta
+            && self
+                .from
+                .iter()
+                .any(|f| self.ix.inaccessible(*f, q, self.invoke))
+        {
+            self.out.push(Miss {
+                from: self.from,
+                path: self.path.to_string(),
+                name: q.clone(),
+                role: MissRole::Inaccessible,
+            });
+            return;
+        }
         if !ok {
             self.out.push(Miss {
                 from: self.from,
@@ -1533,16 +1699,28 @@ impl ExprCheck<'_> {
 
     fn expr(&mut self, e: &Expr) {
         match e {
-            Expr::Ref(q) | Expr::Metadata(q) | Expr::All(q) => self.name(q),
-            Expr::Classify(_, a, q) => {
+            Expr::Ref(q) | Expr::All(q) => self.name(q),
+            Expr::Metadata(q) => {
+                let was = self.in_meta;
+                self.in_meta = true;
+                self.name(q);
+                self.in_meta = was;
+            }
+            Expr::Classify(op, a, q) => {
                 if let Some(a) = a {
+                    let was = self.in_meta;
+                    self.in_meta = was || op == "meta";
                     self.expr(a);
+                    self.in_meta = was;
                 }
                 self.name(q);
             }
             Expr::Invoke(q, args) | Expr::New(q, args) => {
                 self.name(q);
+                let was = self.invoke;
+                self.invoke = self.from.iter().find_map(|f| self.ix.resolve(*f, q));
                 self.args(args);
+                self.invoke = was;
             }
             Expr::Arrow(a, f, arg) => {
                 self.expr(a);

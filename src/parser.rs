@@ -1343,7 +1343,8 @@ impl Parser {
                 self.bump();
                 return self.after_kind(el, &s, parent_kind);
             }
-            if KERML_CLASSIFIERS.contains(&s.as_str()) {
+            // KerML kind words are names in a SysML file: `inout ref type : T;`.
+            if self.kerml && KERML_CLASSIFIERS.contains(&s.as_str()) {
                 self.bump();
                 if s == "assoc" {
                     self.eat_kw("struct");
@@ -1362,7 +1363,7 @@ impl Parser {
                     "a metadata body holds redefinitions only: write \":>> name = value\", not \"{s} name = value\""
                 )));
             }
-            if KERML_FEATURES.contains(&s.as_str()) {
+            if self.kerml && KERML_FEATURES.contains(&s.as_str()) {
                 self.bump();
                 return self.after_kind(el, &s, parent_kind);
             }
@@ -1391,8 +1392,8 @@ impl Parser {
                 return self.after_kind(el, "", parent_kind);
             }
         }
-        // `<o2> Oxygen;`: a short name, then the name.
-        if self.is_punct("<") && matches!(self.peek_at(1), Tok::Ident(_)) {
+        // `<o2> Oxygen;`, `#tag <'OBJ-1'> 'Name' { }`: a short name, then the name.
+        if self.is_punct("<") && matches!(self.peek_at(1), Tok::Ident(_) | Tok::Quoted(_)) {
             return self.after_kind(el, "", parent_kind);
         }
         if matches!(self.peek(), Tok::Ident(_) | Tok::Quoted(_)) {
@@ -1537,8 +1538,11 @@ impl Parser {
                     kind,
                     "succession" | "succession flow" | "flow" | "binding" | "message" | "connector"
                 );
+                // `flow a::b to c::d`: a qualified end. Pilot p2: syntax
+                // accepted, the end then fails as not accessible.
                 let end_follows = matches!(self.peek_at(1), Tok::Punct("."))
-                    || (kind == "transition" && matches!(self.peek_at(1), Tok::Punct("::")))
+                    || ((kind == "transition" || connector)
+                        && matches!(self.peek_at(1), Tok::Punct("::")))
                     || (connector
                         && (self.is_kw_at(1, "then")
                             || self.is_kw_at(1, "to")
@@ -1697,6 +1701,27 @@ impl Parser {
     }
 
     fn is_relation_word(&self, s: &str) -> bool {
+        // KerML relation words are names in a SysML file: `attribute inverse;`.
+        // Pilot p1: 0 issues.
+        if !self.kerml
+            && matches!(
+                s,
+                "typed"
+                    | "subtype"
+                    | "subclassifier"
+                    | "unions"
+                    | "intersects"
+                    | "differences"
+                    | "chains"
+                    | "conjugates"
+                    | "conjugate"
+                    | "disjoint"
+                    | "inverse"
+                    | "featured"
+            )
+        {
+            return false;
+        }
         matches!(
             s,
             "defined"
@@ -2307,7 +2332,15 @@ impl Parser {
                     }
                     Tok::Ident(_) | Tok::Quoted(_) => {
                         self.bump();
-                        let seg = self.ident()?;
+                        let mut seg = self.ident()?;
+                        // `cu.charging::a`: a qualified segment. Pilot p6: 0 issues.
+                        while self.is_punct("::")
+                            && matches!(self.peek_at(1), Tok::Ident(_) | Tok::Quoted(_))
+                        {
+                            self.bump();
+                            seg.push_str("::");
+                            seg.push_str(&self.ident()?);
+                        }
                         match e {
                             Expr::Ref(mut q) => {
                                 q.chain.push(seg);

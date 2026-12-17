@@ -136,6 +136,9 @@ pub enum Code {
     UnresolvedImport,
     /// A root package with the name of a standard library package.
     RootShadowsStandard,
+    /// A feature reached with `::` through a usage. Only an enumeration
+    /// value may be named that way. Any other nested feature takes `.`.
+    NotAccessible,
     /// A policy rule fault.
     Policy(Rule),
     /// A file, git or standard library read failed.
@@ -167,6 +170,7 @@ impl Code {
             Code::UnresolvedName => "N003".into(),
             Code::UnresolvedImport => "N004".into(),
             Code::RootShadowsStandard => "N005".into(),
+            Code::NotAccessible => "N006".into(),
             Code::Policy(r) => format!("R{:03}", r.number()),
             Code::Io => "X001".into(),
             Code::Config => "X002".into(),
@@ -324,6 +328,7 @@ mod tests {
             Code::UnresolvedName,
             Code::UnresolvedImport,
             Code::RootShadowsStandard,
+            Code::NotAccessible,
             Code::Policy(Rule::Homes),
             Code::Policy(Rule::AppendOnly),
             Code::Io,

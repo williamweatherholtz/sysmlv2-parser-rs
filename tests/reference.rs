@@ -317,3 +317,158 @@ fn an_action_shorthand_keeps_its_body_and_expression() {
     let asg = &a.members[2];
     assert!(asg.value.is_some());
 }
+
+// ---- community models, third pass: pilot probes p1 to p13 ----
+
+#[test]
+fn a_kerml_relation_word_is_a_name_in_a_sysml_file() {
+    // Pilot p1: 0 issues for `attribute inverse : String;`.
+    assert_eq!(
+        parse_error(
+            "p1.sysml",
+            "package P { attribute def String; part def A { attribute inverse : String; } }"
+        ),
+        ""
+    );
+    // In a KerML file `inverse of` is a relation.
+    let m = parse_file(
+        "p1.kerml",
+        "package P { feature a; feature b inverse of a; }",
+    )
+    .unwrap();
+    assert_eq!(m.roots[0].members.len(), 2);
+}
+
+#[test]
+fn a_qualified_flow_end_parses_and_is_not_accessible() {
+    // Pilot p2, p12: syntax accepted, then `Cannot identify flow end (use
+    // dot notation)`. The pilot warns `Flow ends should use dot notation`.
+    let src = "package P { port def Q { out attribute energyOut; in attribute energyIn; } part def A { port supplierPort : Q; port consumerPort : ~Q; flow supplierPort::energyOut to consumerPort::energyIn; } }";
+    assert_eq!(parse_error("p2.sysml", src), "");
+    let u = unresolved(&[("p2.sysml", src)]);
+    assert_eq!(u.len(), 2, "{u:?}");
+    assert!(
+        u[0].contains("supplierPort::energyOut") && u[0].contains("dot notation"),
+        "{u:?}"
+    );
+    let dotted = src
+        .replace("supplierPort::energyOut", "supplierPort.energyOut")
+        .replace("consumerPort::energyIn", "consumerPort.energyIn");
+    assert_eq!(unresolved(&[("p2b.sysml", &dotted)]), Vec::<String>::new());
+}
+
+#[test]
+fn a_qualified_segment_after_a_chain_names_an_enumeration_value() {
+    // Pilot p6: 0 issues for `cu.charging::a` and `cu.charging == cu.charging::a`.
+    // Pilot p11: `Must be a valid feature` when `a` is an attribute, not a value.
+    let ok = "package P { enum def Mode { a; b; } part def CU { attribute charging : Mode; } part cu : CU; attribute x = cu.charging::a; attribute y = cu.charging == cu.charging::a; }";
+    assert_eq!(unresolved(&[("p6.sysml", ok)]), Vec::<String>::new());
+    let bad = "package P { attribute def Mode { attribute a; } part def CU { attribute charging : Mode; } part cu : CU; attribute x = cu.charging::a; }";
+    let u = unresolved(&[("p11.sysml", bad)]);
+    assert_eq!(u.len(), 1, "{u:?}");
+    assert!(u[0].contains("cu.charging::a"), "{u:?}");
+}
+
+#[test]
+fn a_qualified_name_through_a_usage_is_not_accessible() {
+    // Pilot p5, p10: `Must be an accessible feature (use dot notation for
+    // nesting)` for `fuelTank::mass`, owned or inherited.
+    for src in [
+        "package P { part def T { attribute mass; } part fuelTank : T; constraint c { fuelTank::mass > 0 } }",
+        "package P { part fuelTank { attribute mass; } constraint c { fuelTank::mass > 0 } }",
+    ] {
+        let u = unresolved(&[("p5.sysml", src)]);
+        assert_eq!(u.len(), 1, "{u:?}");
+        assert!(u[0].contains("fuelTank::mass") && u[0].contains("dot notation"), "{u:?}");
+        let dotted = src.replace("fuelTank::mass", "fuelTank.mass");
+        assert_eq!(unresolved(&[("p5b.sysml", &dotted)]), Vec::<String>::new());
+    }
+}
+
+#[test]
+fn a_metadata_prefix_takes_a_short_name_without_a_kind_word() {
+    // Pilot p7, p9: 0 issues.
+    for src in [
+        "package P { metadata def SO; #SO <'OBJ-B1'> 'Market Leader' { } }",
+        "package P { metadata def SO; #SO 'Market Leader'; #SO <s2> second; }",
+    ] {
+        assert_eq!(parse_error("p7.sysml", src), "", "{src}");
+        let m = parse_file("p7.sysml", src).unwrap();
+        let names: Vec<&str> = m.roots[0]
+            .members
+            .iter()
+            .filter_map(|e| e.name.as_deref())
+            .collect();
+        assert!(names.contains(&"Market Leader"), "{names:?}");
+    }
+}
+
+#[test]
+fn a_unit_takes_no_at_sign_and_id_is_not_a_keyword() {
+    // Pilot p3: `no viable alternative at input '['` for `75 @[kg]`.
+    // Pilot p4: 0 issues for `5[SI::kg]`.
+    // Pilot p8: `no viable alternative at input ''1''` for `requirement id '1' r`.
+    assert_ne!(
+        parse_error(
+            "p3.sysml",
+            "package P { private import SI::*; attribute m = 75 @[kg]; }"
+        ),
+        ""
+    );
+    assert_eq!(
+        parse_error(
+            "p4.sysml",
+            "package P { private import SI::*; attribute m = 5[SI::kg]; }"
+        ),
+        ""
+    );
+    assert_ne!(
+        parse_error(
+            "p8.sysml",
+            "package P { requirement def R; requirement id '1' r : R { } }"
+        ),
+        ""
+    );
+}
+
+#[test]
+fn accessibility_follows_the_pilots_can_access_rule() {
+    // The crossed type must be a featuring type of the context: the
+    // context, a scope that encloses it, a base of one of those, or the
+    // type of an enclosing invocation. Enumeration values, variants and
+    // nested definitions are exempt. Pilot: v1, v2, v8, n1, n3 (Cfg), v4
+    // and w4 give 0 accessibility issues; v3, v7, v9 (`d::e`), v10 (`b`),
+    // n2 and n3 (Other) give `Must be an accessible feature`.
+    let ok = [
+        "package P { variation part def V { variant part a; variant part b; } part def W { part v : V; } part w : W; part x : V = w.v::a; }",
+        "package P { part a { attribute m; part p { attribute k = a::m; } } }",
+        "package P { part def CU { attribute charging; part p { attribute k = CU::charging; } } }",
+        "package P { private import ScalarValues::*; flow def CS { attribute speed : Real; } port def Pt { out item c : CS; } part def A { port p : Pt; action a { send new CS(CS::speed) via p; } } }",
+        "package P { occurrence def Tree { occurrence camera; } occurrence def Cfg :> Tree { ref occurrence x = Tree::camera; } }",
+        "package P { private import KerML::*; part a { part l; } attribute x = a::l meta KerML::Feature; }",
+        "package P { enum def Role { Overlord; Minion; } part def Co { attribute EmployeeRole : Role; attribute boss : Role = EmployeeRole::Overlord; } }",
+        "package P { part def Triangle { attribute width; attribute length; } part def RightTriangle :> Triangle { attribute h = Triangle::width + Triangle::length; } }",
+        "package P { private import KerML::*; package Meta { filter Element::name == \"System\"; } }",
+        "package P { part def A { attribute m; } part a : A { attribute k = a::m; } }",
+    ];
+    for src in ok {
+        assert_eq!(
+            unresolved(&[("ok.sysml", src)]),
+            Vec::<String>::new(),
+            "{src}"
+        );
+    }
+    let refused = [
+        "package P { part a { attribute m; } part b { attribute k = a::m; } }",
+        "package P { part def CU { attribute charging; } attribute y = CU::charging; }",
+        "package P { enum def E { x; } part def D { enum e : E; } part d : D; attribute z = d::e; }",
+        "package P { part def A { attribute m; } part a : A; part b { attribute j = a::m; } }",
+        "package P { private import ScalarValues::*; item def F { attribute m : Real; } part def T { ref item fuel : F; attribute max : Real; assert constraint { fuel::m <= max } } }",
+        "package P { occurrence def Tree { occurrence camera; } occurrence def Other { ref occurrence y = Tree::camera; } }",
+    ];
+    for src in refused {
+        let u = unresolved(&[("bad.sysml", src)]);
+        assert_eq!(u.len(), 1, "{src}\n{u:?}");
+        assert!(u[0].contains("dot notation"), "{u:?}");
+    }
+}
