@@ -6,7 +6,8 @@
 
 use crate::ast::{Element, Kind, Model};
 use crate::diag::{Code, Diagnostic, Rule};
-use crate::parser::parse_file;
+use crate::parser::{parse_file, parse_file_all};
+use crate::policy::Stop;
 use crate::resolve;
 use crate::stdlib;
 use scanml_verified::trim_bounds;
@@ -144,29 +145,49 @@ pub fn run(
     policy: &Policy,
     staged_diffs: &[(String, String)],
 ) -> Vec<Diagnostic> {
+    let first = policy.report.stop == Stop::First;
     let mut faults = Vec::new();
     let mut models = Vec::new();
     for s in sources {
-        match parse_file(&s.path, &s.text) {
-            Ok(m) => models.push(m),
-            Err(e) => faults.push(e),
+        if first {
+            match parse_file(&s.path, &s.text) {
+                Ok(m) => models.push(m),
+                Err(e) => return vec![e],
+            }
+        } else {
+            let (m, f) = parse_file_all(&s.path, &s.text);
+            faults.extend(f);
+            models.push(m);
         }
-    }
-    if !faults.is_empty() {
-        return faults;
     }
 
     faults.extend(check_homes(&models, policy));
     faults.extend(check_root_names(&models));
+    if first && !faults.is_empty() {
+        faults.truncate(1);
+        return faults;
+    }
     let n = models.len();
     match stdlib::load(&stdlib::roots_needed(&models)) {
         Ok(lib) => models.extend(lib),
         Err(e) => return vec![Diagnostic::file(Code::Io, "", e)],
     }
-    faults.extend(resolve::check_names(&models, n, policy.expressions.names));
+    faults.extend(resolve::check_names_with(
+        &models,
+        n,
+        policy.expressions.names,
+        policy.names.redefinitions,
+    ));
+    if first && !faults.is_empty() {
+        faults.truncate(1);
+        return faults;
+    }
     faults.extend(checks::run(&models, policy));
     for (path, diff) in staged_diffs {
         faults.extend(check_append_only(path, diff));
+    }
+    if first {
+        faults.truncate(1);
     }
     faults
 }

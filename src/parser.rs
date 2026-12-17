@@ -341,6 +341,10 @@ const EXPRESSION_STARTERS: &[&str] = &[
 struct Parser {
     /// The file, for diagnostics.
     path: String,
+    /// Recover at the next member after a fault, and keep going.
+    recover: bool,
+    /// The faults recovered from, in order.
+    faults: Vec<Diagnostic>,
     /// The file is KerML: its own keywords are reserved, not SysML's.
     kerml: bool,
     /// The short name of the name just read, see `name_with_short`.
@@ -592,9 +596,34 @@ const RESERVED_KERML: &[&str] = &[
     "xor",
 ];
 
-/// Parse one file. `path` is kept on the model for messages.
+/// Parse one file, and stop at its first fault. `path` is kept on the model
+/// for messages.
 pub fn parse_file(path: &str, src: &str) -> PResult<Model> {
-    let toks = lex(src).map_err(|e| Diagnostic::at(e.code, path, e.span, e.message))?;
+    let (model, mut faults) = parse_with(path, src, false);
+    match faults.pop() {
+        Some(d) => Err(d),
+        None => Ok(model),
+    }
+}
+
+/// Parse one file and report every fault: after a fault the parser skips to
+/// the end of the member, at its `;` or its matching `}`, and goes on. The
+/// model holds every member that parsed. A fault in the character stream,
+/// such as a string that never closes, ends the file.
+#[must_use]
+pub fn parse_file_all(path: &str, src: &str) -> (Model, Vec<Diagnostic>) {
+    parse_with(path, src, true)
+}
+
+fn parse_with(path: &str, src: &str, recover: bool) -> (Model, Vec<Diagnostic>) {
+    let empty = Model {
+        path: path.to_string(),
+        roots: Vec::new(),
+    };
+    let toks = match lex(src) {
+        Ok(t) => t,
+        Err(e) => return (empty, vec![Diagnostic::at(e.code, path, e.span, e.message)]),
+    };
     let eof = toks.last().cloned().unwrap_or(Token {
         tok: Tok::Eof,
         span: Span { line: 1, col: 1 },
@@ -603,6 +632,8 @@ pub fn parse_file(path: &str, src: &str) -> PResult<Model> {
     let len = toks.len().max(1);
     let mut p = Parser {
         path: path.to_string(),
+        recover,
+        faults: Vec::new(),
         kerml: path.ends_with(".kerml"),
         last_short: None,
         in_effect: false,
@@ -613,12 +644,25 @@ pub fn parse_file(path: &str, src: &str) -> PResult<Model> {
     };
     let mut roots = Vec::new();
     while !p.at_eof() {
-        roots.push(p.member(None)?);
+        let before = p.pos();
+        match p.member(None) {
+            Ok(m) => roots.push(m),
+            Err(d) => {
+                p.faults.push(d);
+                if !p.recover {
+                    break;
+                }
+                p.skip_member(before, true);
+            }
+        }
     }
-    Ok(Model {
-        path: path.to_string(),
-        roots,
-    })
+    (
+        Model {
+            path: path.to_string(),
+            roots,
+        },
+        p.faults,
+    )
 }
 
 fn class_of(t: &Tok) -> Class {
@@ -706,6 +750,62 @@ impl Parser {
     /// A fault at a place.
     fn err_at(&self, code: Code, span: Span, message: String) -> ParseError {
         Diagnostic::at(code, self.path.clone(), span, message)
+    }
+    /// After a fault inside a member: skip to the end of that member. The
+    /// member ends at its `;`, or before the `}` that closes its owner. A
+    /// bracketed group on the way is skipped whole, by the verified
+    /// `matching_close`. At the top level a stray `}` is skipped too. At
+    /// least one token goes, so the parse makes progress.
+    fn skip_member(&mut self, start: usize, top: bool) {
+        loop {
+            let tok = self.peek().clone();
+            match &tok {
+                Tok::Eof => return,
+                Tok::Punct(";") => {
+                    self.bump();
+                    return;
+                }
+                Tok::Punct("}") => {
+                    if top || self.pos() == start {
+                        self.bump();
+                        if top {
+                            return;
+                        }
+                    } else {
+                        return;
+                    }
+                }
+                Tok::Punct(open @ ("{" | "(" | "[")) => {
+                    let open: &str = open;
+                    let (o, c) = match open {
+                        "(" => (Class::OpenParen, Class::CloseParen),
+                        "[" => (Class::OpenBracket, Class::CloseBracket),
+                        _ => (Class::OpenBrace, Class::CloseBrace),
+                    };
+                    match matching_close(&self.classes, self.cur.pos, o, c) {
+                        Some(end) => {
+                            while self.cur.pos <= end {
+                                self.cur.bump();
+                            }
+                            if open == "{" {
+                                // A body ends the member.
+                                self.eat_punct(";");
+                                return;
+                            }
+                        }
+                        None => {
+                            while !self.at_eof() {
+                                self.bump();
+                            }
+                            return;
+                        }
+                    }
+                }
+                _ => {
+                    self.bump();
+                }
+            }
+        }
     }
     /// A close that is missing. When the statement or file ends first, the
     /// open is the root cause and a note points at it.
@@ -813,10 +913,18 @@ impl Parser {
     /// A name: a plain word that is not a keyword, or a quoted name.
     fn ident(&mut self) -> PResult<String> {
         match self.peek().clone() {
-            Tok::Ident(s) if self.reserved(&s) => Err(self.err_code(
-                Code::KeywordAsName,
-                format!("\"{s}\" is a keyword, not a name: write '{s}' to use it as a name"),
-            )),
+            Tok::Ident(s) if self.reserved(&s) => {
+                let d = self.err_code(
+                    Code::KeywordAsName,
+                    format!("\"{s}\" is a keyword, not a name: write '{s}' to use it as a name"),
+                );
+                if !self.recover {
+                    return Err(d);
+                }
+                self.faults.push(d);
+                self.bump();
+                Ok(s)
+            }
             Tok::Ident(s) | Tok::Quoted(s) => {
                 self.bump();
                 Ok(s)
@@ -917,10 +1025,16 @@ impl Parser {
             self.package()?
         } else if self.is_kw("import") {
             if visibility.is_none() {
-                return Err(self.err_code(
+                let d = self.err_code(
                     Code::ImportNeedsVisibility,
                     "an import needs \"public\" or \"private\" before it".into(),
-                ));
+                );
+                // In a recovering parse the import still counts, as
+                // private: the names it brings are not follow-on faults.
+                if !self.recover {
+                    return Err(d);
+                }
+                self.faults.push(d);
             }
             self.import()?
         } else if self.is_kw("alias") {
@@ -1431,11 +1545,15 @@ impl Parser {
                             || (kind == "binding" && matches!(self.peek_at(1), Tok::Punct("=")))));
                 // KerML writes `succession a then b`. SysML needs `first`.
                 if !self.kerml && kind == "succession" && self.is_kw_at(1, "then") {
-                    return Err(self.err_code(
+                    let d = self.err_code(
                         Code::SuccessionNeedsFirst,
                         "a succession names its source after \"first\": succession first a then b"
                             .into(),
-                    ));
+                    );
+                    if !self.recover {
+                        return Err(d);
+                    }
+                    self.faults.push(d);
                 }
                 if end_follows {
                     let name = self.feature_path()?;
@@ -2481,19 +2599,40 @@ impl Parser {
                 return Ok(());
             }
             if self.at_eof() {
-                return Err(self
+                let d = self
                     .err_code(
                         Code::UnclosedBlock,
                         "expected \"}\", found end of file".into(),
                     )
-                    .note(self.path.clone(), open_span, "the \"{\" opens here"));
+                    .note(self.path.clone(), open_span, "the \"{\" opens here");
+                if self.recover {
+                    self.faults.push(d);
+                    return Ok(());
+                }
+                return Err(d);
             }
             let before = self.pos();
-            let m = self.member(kind)?;
-            if self.pos() == before {
-                return Err(self.err(format!("unexpected {}", self.describe())));
+            match self.member(kind) {
+                Ok(m) => {
+                    if self.pos() == before {
+                        let d = self.err(format!("unexpected {}", self.describe()));
+                        if !self.recover {
+                            return Err(d);
+                        }
+                        self.faults.push(d);
+                        self.bump();
+                    } else {
+                        el.members.push(m);
+                    }
+                }
+                Err(d) => {
+                    if !self.recover {
+                        return Err(d);
+                    }
+                    self.faults.push(d);
+                    self.skip_member(before, false);
+                }
             }
-            el.members.push(m);
         }
     }
 }

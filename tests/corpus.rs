@@ -68,6 +68,16 @@ fn parse_all(ext: &str, expected: usize) {
         if let Err(e) = scanml::parse_file(&rel, &text) {
             failures.push(format!("{rel}:{e}"));
         }
+        // The recovering parse agrees: no fault, and the same tree.
+        let (model, faults) = scanml::parse_file_all(&rel, &text);
+        for e in faults {
+            failures.push(format!("{rel}: recovering parse: {e}"));
+        }
+        if let Ok(m) = scanml::parse_file(&rel, &text) {
+            if m.roots.len() != model.roots.len() {
+                failures.push(format!("{rel}: recovering parse gives another tree"));
+            }
+        }
     }
     assert!(
         failures.is_empty(),
@@ -138,14 +148,50 @@ fn every_reference_of_the_release_corpus_resolves() {
     for unit in &units {
         let mut models = library.clone();
         models.extend(models_under(&dir, unit));
-        for u in scanml::resolve::check(&models) {
+        for u in scanml::resolve::check_with_redefinitions(&models, models.len()) {
             failures.push(u.to_string());
         }
     }
+    // Redefinition and subsetting targets the resolver does not reach yet.
+    // The set is exact: a new miss fails, and a stale entry fails too.
+    const KNOWN_GAPS: &[&str] = &[
+        // KerML `featured by` crossing: `Product_Account1 subsets Product_Account`
+        // names a member of a sibling nested feature.
+        "kerml/src/examples/Association Examples/ProductSelection_N_ary.kerml:93:45",
+        "kerml/src/examples/Association Examples/ProductSelection_N_ary.kerml:101:42",
+        "kerml/src/examples/Association Examples/ProductSelection_N_ary.kerml:109:42",
+        // KerML diamond: `C specializes A, B`, `feature subsets f { feature
+        // redefines g; }` where `g` is a member of B's redefinition of A's f.
+        // The lookup of `f` from C takes A's f, which has no g.
+        "kerml/src/examples/Simple Tests/Redefinition.kerml:15:28",
+        // KerML semantic metadata whose `baseType` is a conditional
+        // expression: `if ... ? SS meta Type else CC meta Class`.
+        "kerml/src/examples/Simple Tests/MetadataTest.kerml:54:21",
+        // Kernel library: `subsets transferSource.sourceOutput` through an
+        // end feature that `references` another end.
+        "sysml.library/Kernel Libraries/Kernel Semantic Library/Transfers.kerml:107:81",
+        "sysml.library/Kernel Libraries/Kernel Semantic Library/Transfers.kerml:117:81",
+    ];
+    failures.sort();
+    failures.dedup();
+    let unexpected: Vec<&String> = failures
+        .iter()
+        .filter(|f| !KNOWN_GAPS.iter().any(|g| f.starts_with(g)))
+        .collect();
+    let stale: Vec<&&str> = KNOWN_GAPS
+        .iter()
+        .filter(|g| !failures.iter().any(|f| f.starts_with(*g)))
+        .collect();
     assert!(
-        failures.is_empty(),
-        "{} unresolved references:\n{}",
-        failures.len(),
-        failures.join("\n")
+        unexpected.is_empty() && stale.is_empty(),
+        "{} unexpected unresolved references:\n{}\n{} stale known gaps:\n{}",
+        unexpected.len(),
+        unexpected
+            .iter()
+            .map(|s| s.as_str())
+            .collect::<Vec<_>>()
+            .join("\n"),
+        stale.len(),
+        stale.iter().map(|s| **s).collect::<Vec<_>>().join("\n")
     );
 }

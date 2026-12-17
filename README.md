@@ -16,7 +16,7 @@ cargo install --path .
 
 ```sh
 scanml parse model/vehicle.sysml      # print the element tree of one file
-scanml resolve model/                 # print every name that resolves to nothing
+scanml resolve model/                 # print every fault of syntax and every name that resolves to nothing
 scanml check                          # check the repository under scanml.toml
 scanml check --staged                 # check the git index, for a pre-commit hook
 scanml version
@@ -29,7 +29,7 @@ A pre-commit hook is two lines:
 exec scanml check --staged
 ```
 
-Faults print as `path:line:col: message`. The exit code is 1 on a fault, 2 on a bad invocation.
+Faults print as `path:line:col: [CODE] message`, each with notes that point at the root cause when it lies elsewhere. The exit code is 1 on a fault, 2 on a bad invocation. See [Diagnostics](#diagnostics).
 
 ## What `check` enforces
 
@@ -40,6 +40,7 @@ Always:
 - Every end of a connection, interface, allocation, binding, flow or succession names a feature. A path such as `car.engine.port` resolves segment by segment through owned members, the element's type, and what that type specializes.
 - Every target of a `satisfy`, `verify`, `allocate`, `perform`, `exhibit`, `include`, `render`, `first` or `then` statement names a usage, never a definition. A `perform a.b;` is looked up past the member it declares. An `expose` names a namespace or a member.
 - Every name inside an expression names a feature in scope, a parameter or local of an enclosing body, or a standard library element. `[expressions] names = false` turns this off.
+- Every redefinition `:>>` and subsetting `:>` names a feature in scope or inherited, when `[names] redefinitions = true`. Off by default. See [`[names]`](#names).
 - Two root packages never share a name, and no root package takes the name of a standard library package.
 - The grammar as the pilot implementation reads it: an import carries `public` or `private`, a keyword is a name only when quoted, a SysML `succession` names its source after `first`, a metadata usage body holds redefinitions only.
 
@@ -47,7 +48,6 @@ Under the policy file, see below.
 
 Never:
 
-- Redefinition and subsetting references. When the parent is in scope the reference is right by construction. When it is not, no check can say more.
 - Types of expressions. A `Real` added to a `String` is a fault for a type checker, which this is not.
 
 ## Policy: `scanml.toml`
@@ -120,6 +120,22 @@ What content may put in a value, a constraint, a guard or a bound.
 | `functions` | `[]` | Functions content may invoke, by written or qualified name, in `f(x)` and `x->f`. Empty allows every function. |
 | `max_depth` | `0` | The deepest expression tree allowed. A leaf is depth 1, `a + b` is 2. `0` allows any depth. |
 | `literals_need_units` | `false` | Every numeric literal carries a unit, as `5[kg]`, or sits inside an index `#(1)`. Proof: `a_bare_literal_is_refused`, `a_literal_in_an_index_or_unit_passes`. |
+
+### `[names]`
+
+| Key | Default | Meaning |
+|---|---|---|
+| `redefinitions` | `false` | A redefinition `:>>` or a subsetting `:>` must name a feature in scope, or a feature inherited by the owner of the redefining element. |
+
+A redefinition under an element whose own typing or specialization failed is not reported: that fault is the root cause, and one fault is enough. `scanml resolve` checks redefinitions by default, `--no-redefinitions` turns it off. Proof: `a_redefinition_of_a_misspelt_feature_is_refused_when_checked`, `a_redefinition_of_an_inherited_feature_passes`, `a_redefinition_under_an_unresolved_type_is_not_reported_twice`, `a_subsetting_of_a_library_feature_that_does_not_exist_is_refused`, `the_gate_checks_redefinitions_by_policy`. The release corpus resolves with the check on, except seven KerML sites listed in `tests/corpus.rs` as `KNOWN_GAPS`: a `featured by` crossing, a diamond of specializations, a conditional `baseType`, and a subsetting through a `references` end. A new miss or a stale entry fails the test.
+
+### `[report]`
+
+| Key | Default | Meaning |
+|---|---|---|
+| `stop` | `never` | `never`: full triage. The parser recovers at the next member and every stage runs, so one run shows every fault. `first`: the gate stops at the first fault of any kind. |
+
+Proof: `the_gate_reports_syntax_name_and_policy_faults_in_one_run`, `stop_at_first_reports_one_fault`, `a_parse_fault_does_not_hide_a_policy_fault_in_another_file`.
 
 ### `[naming]`
 
@@ -211,11 +227,40 @@ package Decisions {
 }
 ```
 
+## Diagnostics
+
+Every fault is one `Diagnostic`: a stable code, a place, a message for people, and notes. A code names the class of fault and never changes meaning. A message may change. Tests and tools match on the code.
+
+| Codes | Class | Examples |
+|---|---|---|
+| `L001` to `L005` | Lexer: an unclosed note, comment, string or quoted name, an unexpected character. | `L003 unclosed string` |
+| `S001` to `S008` | Syntax: an expected token, an unexpected token, a keyword as a name, an import without a visibility word, a metadata body that holds more than redefinitions, a `succession` without `first`, an unclosed block, an expression fault. | `S001 expected ";" or "{" after "A", found "part"` |
+| `N001` to `N005` | Names: an unknown namespace, a missing member, an unresolved name, an import that names nothing, a root package that shadows the standard library. | `N002 ISQ has no member informationEntropy` |
+| `R001` to `R016` | Policy: one code per rule, in the order of the tables above. | `R003 part p has no type` |
+| `X001`, `X002` | Environment: a file that does not read, a policy that does not parse. | |
+
+Root causes are reported once, first, and the faults they cause point back at them:
+
+```
+ch1/Greenhouse.sysml:126:41: [N001] namespace DS_Views is not defined in any file or library: 134 references
+  note: ch1/Model.sysml:3:37: also here: DS_Views::SymbolicViews::gv
+  note: and 130 more
+imp.sysml:2:18: [N004] import names nothing: Nowhere
+imp.sysml:3:12: [N003] unresolved name Widget
+  note: imp.sysml:2:18: maybe from this import, which names nothing: Nowhere
+brace.sysml:5:1: [S007] expected "}", found end of file
+  note: brace.sysml:1:11: the "{" opens here
+```
+
+A missing `;` is reported right after the token it belongs to, not at the next member. An unclosed `{`, `(` or `[` notes its open.
+
+Under `[report] stop = "never"`, the default, the parser recovers from a syntax fault at the next member: it skips to the `;` that ends the member or to the `}` that closes its owner, and a bracketed group is skipped whole. A fault that leaves the member readable is reported and the member still counts: a bare `import`, a keyword as a name, a `succession` without `first`. So the names such a member brings are not follow-on faults. A lexer fault ends the file. Every stage then runs on what parsed, and one run reports the syntax, name and policy faults together. The summary line counts by code: `80 fault(s): 8 N005, 72 N003 in 16 files, after 42 syntax fault(s)`. Proof: `a_recovering_parse_reports_every_fault_and_keeps_the_rest`, `recovery_skips_a_whole_body_and_a_bracketed_group`, `recovery_across_a_stray_closing_brace_at_the_top_level`, `a_recovering_parse_keeps_a_bare_import_a_keyword_name_and_a_bare_succession`, `a_lexer_fault_ends_the_file`. The corpus test parses every file in both modes and demands the same result.
+
 ## What the gate cannot enforce
 
 Some modeling practice needs judgment, and no syntax check stands in for it:
 
-- That a redefinition narrows the right feature, or that a variation point is the right one.
+- That a redefinition narrows the right feature, or that a variation point is the right one. `[names] redefinitions` checks that the feature exists, not that it is the right one.
 - That a string value should have been an enumeration, when the attribute's type is not visible.
 - That a view is a view and not a copy. The gate sees packages, not intent.
 - That a name is the right word. The gate checks the case of a name, not its meaning.
@@ -240,7 +285,7 @@ The OMG pilot implementation is the reference reading of the grammar. Each row i
 | A statement target is a usage | `Couldn't resolve reference to Feature` on a `satisfy` of a definition | `a_statement_target_must_be_a_usage` |
 | A `render` target resolves | `Couldn't resolve reference to Feature 'Spec42ViewRenderings::asSatisfactionMatrix'` | `a_render_target_must_resolve` |
 
-The pilot and scanml differ in two known places. The pilot finds `USCU`, the short name of `USCustomaryUnits`, only when that file is loaded by its long name, because its library index has no entry for the short name. scanml resolves the short name. The pilot checks redefinition and subsetting targets. scanml does not: when the parent is in scope the target is right by construction, and when it is not, no check can tell.
+The pilot and scanml differ in two known places. The pilot finds `USCU`, the short name of `USCustomaryUnits`, only when that file is loaded by its long name, because its library index has no entry for the short name. scanml resolves the short name. The pilot always checks redefinition and subsetting targets. scanml checks them under `[names] redefinitions = true`, off by default. Pilot verdicts on the shapes this check depends on, each repeated in `tests/diagnostics.rs`: a bare `variant x;` references the same-named usage in scope and errors without it, an `objective` redefines the inherited objective whatever its name, and a statement body such as `satisfy r { }` sees the members of its target.
 
 ## Correctness
 
@@ -250,7 +295,7 @@ The pilot and scanml differ in two known places. The pilot finds `USCU`, the sho
 | Parser | No panic and no infinite loop on any input. | Clippy denies indexing, slicing, unchecked arithmetic, `unwrap`, `expect` and `panic`. A progress guard refuses a body member that consumes no token. `tests/robustness.rs` runs random bytes, token soups, mutated models and deep nesting. |
 | Expressions | Each construct builds the tree the KerML grammar gives it. | `tests/expr.rs` checks the tree of every operator, precedence level, associativity, literal, postfix form, body and error against an S-expression. |
 | Grammar | Accepts the language. | `tests/corpus.rs` parses every file of the release corpus at commit `15e8a465`: 310 `.sysml`, 94 `.kerml`. Four community repositories parse whole, 259 files, and `tests/parser.rs` holds one test per shape they added: the SysML v2 MasterClass models by Bruce Douglass, the elan8 drone, the sysmlv2-book coffee machine, the cnscockburn ship. |
-| Resolver | Finds every declared element the corpus names. | `tests/corpus.rs` resolves every typing, specialization, import, connector end and expression name of the corpus: the library alone, each example folder with the library, and the training and validation sets each as one project with the library. Zero unresolved names. |
+| Resolver | Finds every declared element the corpus names. | `tests/corpus.rs` resolves every typing, specialization, import, connector end, redefinition, subsetting and expression name of the corpus: the library alone, each example folder with the library, and the training and validation sets each as one project with the library. Zero unresolved names outside the seven KerML `KNOWN_GAPS`. |
 
 The grammar itself is not proved. The verified kernel covers the scanning primitives the lexer's and the parser's bounds and termination rest on. The parser's recursive descent, the resolver's lookups and the policy checks are tested, not proved: their specifications are the SysML v2 grammar and the policy, which have no formal statement to prove against.
 

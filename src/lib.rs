@@ -20,4 +20,4 @@ mod stdlib_files;
 
 pub use ast::{Element, Model, QName, Span};
 pub use diag::{Code, Diagnostic, Note, Rule};
-pub use parser::parse_file;
+pub use parser::{parse_file, parse_file_all};

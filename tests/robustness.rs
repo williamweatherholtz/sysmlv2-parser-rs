@@ -111,6 +111,8 @@ const ATOMS: &[&str] = &[
 fn no_panic(src: &str) {
     let r = catch_unwind(|| scanml::parse_file("fuzz.sysml", src).map(|_| ()).err());
     assert!(r.is_ok(), "panicked on input {src:?}");
+    let r = catch_unwind(|| scanml::parse_file_all("fuzz.sysml", src).1.len());
+    assert!(r.is_ok(), "recovering parse panicked on input {src:?}");
 }
 
 #[test]

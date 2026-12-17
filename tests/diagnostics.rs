@@ -351,16 +351,259 @@ fn a_duplicate_root_carries_the_root_names_rule() {
 }
 
 #[test]
-fn a_parse_fault_stops_the_gate_for_that_run() {
+fn a_parse_fault_does_not_hide_a_policy_fault_in_another_file() {
     let out = gate(&[
         ("model/a.sysml", "package M { part a : ; }"),
         ("model/b.sysml", "package N { part b; }"),
     ]);
-    // The untyped `part b` is not reported: the parse fault comes first and
-    // the gate stops there.
+    let codes: Vec<Code> = out.iter().map(|d| d.code).collect();
+    assert_eq!(
+        codes,
+        [Code::ExpectedToken, Code::Policy(Rule::Typed)],
+        "{out:?}"
+    );
+    assert_eq!(out[0].path, "model/a.sysml");
+    assert_eq!(out[1].path, "model/b.sysml");
+}
+
+// ---- triage: every fault in one run
+
+#[test]
+fn a_recovering_parse_reports_every_fault_and_keeps_the_rest() {
+    let text = "package P {\n  part a : ;\n  part b : B;\n  part c : ;\n  part d : D;\n}\n";
+    let (model, faults) = scanml::parse_file_all("t.sysml", text);
+    let lines: Vec<usize> = faults
+        .iter()
+        .filter_map(|f| f.span.map(|s| s.line))
+        .collect();
+    assert_eq!(lines, [2, 4], "{faults:?}");
+    let names: Vec<&str> = model.roots[0]
+        .members
+        .iter()
+        .filter_map(|m| m.name.as_deref())
+        .collect();
+    assert_eq!(names, ["b", "d"]);
+}
+
+#[test]
+fn recovery_skips_a_whole_body_and_a_bracketed_group() {
+    // The body of `a` is skipped whole. The parens of `f(1; 2)` are skipped
+    // whole, so the `;` inside them does not end the member early.
+    let text =
+        "package P {\n  part a : {\n    part x;\n  }\n  part b : = f(1; 2);\n  part c : C;\n}\n";
+    let (model, faults) = scanml::parse_file_all("t.sysml", text);
+    assert_eq!(faults.len(), 2, "{faults:?}");
+    let names: Vec<&str> = model.roots[0]
+        .members
+        .iter()
+        .filter_map(|m| m.name.as_deref())
+        .collect();
+    assert_eq!(names, ["c"]);
+}
+
+#[test]
+fn recovery_across_a_stray_closing_brace_at_the_top_level() {
+    let text = "package P { part a : ; }\n}\npackage Q { part b : B; }\n";
+    let (model, faults) = scanml::parse_file_all("t.sysml", text);
+    assert!(!faults.is_empty());
+    let names: Vec<&str> = model
+        .roots
+        .iter()
+        .filter_map(|r| r.name.as_deref())
+        .collect();
+    assert!(names.contains(&"Q"), "{names:?}");
+}
+
+#[test]
+fn a_recovering_parse_keeps_a_bare_import_a_keyword_name_and_a_bare_succession() {
+    // Each is reported, and each still counts, so nothing under it is a
+    // follow-on fault.
+    let lib = "library package L { part def W; }";
+    let text =
+        "package P { import L::*; part standard : W; action a; action b; succession a then b; }";
+    let (model, faults) = scanml::parse_file_all("m.sysml", text);
+    let codes: Vec<Code> = faults.iter().map(|f| f.code).collect();
+    assert_eq!(
+        codes,
+        [
+            Code::ImportNeedsVisibility,
+            Code::KeywordAsName,
+            Code::SuccessionNeedsFirst
+        ],
+        "{faults:?}"
+    );
+    assert_eq!(model.roots[0].members.len(), 5);
+    let mut models = vec![parse_file("l.sysml", lib).unwrap(), model];
+    let n = models.len();
+    let libs = scanml::stdlib::load(&scanml::stdlib::roots_needed(&models)).expect("stdlib");
+    models.extend(libs);
+    let names = scanml::resolve::check_scoped(&models, n);
+    assert!(names.is_empty(), "{names:?}");
+}
+
+#[test]
+fn a_lexer_fault_ends_the_file() {
+    let (model, faults) = scanml::parse_file_all("t.sysml", "package P { part a : A; } \"open");
+    assert_eq!(faults.len(), 1);
+    assert_eq!(faults[0].code, Code::UnclosedString);
+    assert!(model.roots.is_empty());
+}
+
+#[test]
+fn the_stopping_parse_reports_the_first_fault_only() {
+    let text = "package P {\n  part a : ;\n  part c : ;\n}\n";
+    let e = parse_file("t.sysml", text).unwrap_err();
+    assert_eq!(e.span.map(|s| s.line), Some(2));
+}
+
+const TRIAGE_POLICY: &str = r#"
+[dirs]
+library = ["library"]
+content = ["model"]
+[content]
+typed = true
+"#;
+
+fn run_policy(policy: &str, files: &[(&str, &str)]) -> Vec<Diagnostic> {
+    let policy = gate::Policy::parse(policy).expect("policy");
+    let sources: Vec<Source> = files.iter().map(|(p, t)| src(p, t)).collect();
+    gate::run(&sources, &policy, &[])
+}
+
+#[test]
+fn the_gate_reports_syntax_name_and_policy_faults_in_one_run() {
+    let out = run_policy(
+        TRIAGE_POLICY,
+        &[
+            ("library/k.sysml", "library package K { part def P; }"),
+            (
+                "model/m.sysml",
+                "package M { private import K::*; part a : ; part b : Nope; part c; part d : P; }",
+            ),
+        ],
+    );
+    let codes: Vec<Code> = out.iter().map(|d| d.code).collect();
+    assert_eq!(
+        codes,
+        [
+            Code::ExpectedToken,
+            Code::UnresolvedName,
+            Code::Policy(Rule::Typed)
+        ],
+        "{out:?}"
+    );
+}
+
+#[test]
+fn stop_at_first_reports_one_fault() {
+    let policy = format!("{TRIAGE_POLICY}\n[report]\nstop = \"first\"\n");
+    let out = run_policy(
+        &policy,
+        &[
+            ("library/k.sysml", "library package K { part def P; }"),
+            (
+                "model/m.sysml",
+                "package M { private import K::*; part a : ; part b : Nope; part c; }",
+            ),
+        ],
+    );
     assert_eq!(out.len(), 1, "{out:?}");
     assert_eq!(out[0].code, Code::ExpectedToken);
-    assert_eq!(out[0].path, "model/a.sysml");
+    // With the syntax right, the first name fault is the one.
+    let out = run_policy(
+        &policy,
+        &[
+            ("library/k.sysml", "library package K { part def P; }"),
+            (
+                "model/m.sysml",
+                "package M { private import K::*; part b : Nope; part c; }",
+            ),
+        ],
+    );
+    assert_eq!(out.len(), 1, "{out:?}");
+    assert_eq!(out[0].code, Code::UnresolvedName);
+}
+
+// ---- redefinition and subsetting targets
+
+fn resolve_redef(files: &[(&str, &str)]) -> Vec<Diagnostic> {
+    let mut models: Vec<scanml::Model> = files
+        .iter()
+        .map(|(p, s)| parse_file(p, s).expect("parses"))
+        .collect();
+    let n = models.len();
+    let lib = scanml::stdlib::load(&scanml::stdlib::roots_needed(&models)).expect("stdlib");
+    models.extend(lib);
+    scanml::resolve::check_with_redefinitions(&models, n)
+}
+
+#[test]
+fn a_redefinition_of_a_misspelt_feature_is_refused_when_checked() {
+    let text = "package P { part def V { attribute mass; } part v : V { attribute :>> mas = 1; } }";
+    assert!(resolve(&[("m.sysml", text)]).is_empty(), "off by default");
+    let out = resolve_redef(&[("m.sysml", text)]);
+    assert_eq!(out.len(), 1, "{out:?}");
+    assert_eq!(out[0].message, "unresolved name mas");
+}
+
+#[test]
+fn a_redefinition_of_an_inherited_feature_passes() {
+    let text = "package P { part def V { attribute mass; } part def W :> V; part w : W { attribute :>> mass = 1; attribute m2 :>> mass; } }";
+    assert!(resolve_redef(&[("m.sysml", text)]).is_empty());
+}
+
+#[test]
+fn a_redefinition_under_an_unresolved_type_is_not_reported_twice() {
+    let text =
+        "package P { part v : Nowhere { attribute :>> mass = 1; attribute :>> other = 2; } }";
+    let out = resolve_redef(&[("m.sysml", text)]);
+    assert_eq!(out.len(), 1, "{out:?}");
+    assert_eq!(out[0].message, "unresolved name Nowhere");
+}
+
+#[test]
+fn a_statement_body_sees_the_members_of_its_target() {
+    let text = "package P { requirement def R { requirement r1; } requirement spec : R; part e; satisfy spec by e { requirement x :>> r1; } constraint lim { attribute x; } assert lim { :>> x = 1; } }";
+    assert!(resolve_redef(&[("m.sysml", text)]).is_empty());
+}
+
+#[test]
+fn a_bare_variant_names_a_usage_in_scope() {
+    let ok = "package P { part def E { port p; } part e : E; variation part def Choices :> E { variant e { port :>> p; } } }";
+    assert!(resolve_redef(&[("m.sysml", ok)]).is_empty());
+    let bad = "package P { part def E { port p; } variation part def Choices :> E { variant nowhere { port :>> p; } } }";
+    let out = resolve_redef(&[("m.sysml", bad)]);
+    assert_eq!(out.len(), 1, "{out:?}");
+    assert_eq!(out[0].message, "unresolved name nowhere");
+}
+
+#[test]
+fn an_objective_redefines_the_inherited_objective_whatever_its_name() {
+    let text = "package P { verification def T { objective o1 { requirement r; } } verification t : T { objective o2 { requirement x :>> r; } } }";
+    assert!(resolve_redef(&[("m.sysml", text)]).is_empty());
+}
+
+#[test]
+fn a_subsetting_of_a_library_feature_that_does_not_exist_is_refused() {
+    let text = "package P { private import ISQ::*; attribute cap :> ISQ::informationEntropy; attribute m :> ISQ::mass; }";
+    let out = resolve_redef(&[("m.sysml", text)]);
+    assert_eq!(out.len(), 1, "{out:?}");
+    assert_eq!(out[0].code, Code::NoSuchMember);
+}
+
+#[test]
+fn the_gate_checks_redefinitions_by_policy() {
+    let model = "package M { private import K::*; part v : V { attribute :>> mas = 1; } }";
+    let lib = "library package K { part def V { attribute mass; } }";
+    let off = run_policy(
+        TRIAGE_POLICY,
+        &[("library/k.sysml", lib), ("model/m.sysml", model)],
+    );
+    assert!(off.is_empty(), "{off:?}");
+    let on = format!("{TRIAGE_POLICY}\n[names]\nredefinitions = true\n");
+    let on = run_policy(&on, &[("library/k.sysml", lib), ("model/m.sysml", model)]);
+    assert_eq!(on.len(), 1, "{on:?}");
+    assert_eq!(on[0].code, Code::UnresolvedName);
 }
 
 #[test]

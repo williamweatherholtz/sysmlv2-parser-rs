@@ -30,6 +30,12 @@ pub struct Policy {
     /// Rules over names.
     #[serde(default)]
     pub naming: NamingRules,
+    /// Which references the resolver checks.
+    #[serde(default)]
+    pub names: NameRules,
+    /// How faults are reported.
+    #[serde(default)]
+    pub report: ReportRules,
     /// Coverage: every usage of a definition is the subject of a statement.
     #[serde(default, rename = "coverage")]
     pub coverage: Vec<Coverage>,
@@ -187,6 +193,39 @@ impl Default for ConnectionRules {
             typed_by_approved: true,
         }
     }
+}
+
+/// Which references the resolver checks.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NameRules {
+    /// A redefinition `:>>` or a subsetting `:>` must name a feature in
+    /// scope or inherited. Off by default: an owner ruling. A redefinition
+    /// under an element whose own typing failed is never reported twice.
+    #[serde(default)]
+    pub redefinitions: bool,
+}
+
+/// How faults are reported.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReportRules {
+    /// `never`: full triage, the parser recovers at the next member and
+    /// every stage runs, so one run shows every fault. `first`: the gate
+    /// stops at the first fault of any kind.
+    #[serde(default)]
+    pub stop: Stop,
+}
+
+/// When the gate stops.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Stop {
+    /// Report every fault.
+    #[default]
+    Never,
+    /// Stop at the first fault.
+    First,
 }
 
 /// Name forms. `any` accepts every name.

@@ -18,7 +18,7 @@ fn main() -> ExitCode {
         Some("resolve") => resolve(args.get(1..).unwrap_or(&[])),
         _ => {
             eprintln!(
-                "usage:\n  scanml parse <file.sysml>...\n  scanml resolve [--no-stdlib] <file or dir>...\n  scanml check [--staged] [--root <dir>] [--policy <file>]\n  scanml version"
+                "usage:\n  scanml parse <file.sysml>...\n  scanml resolve [--no-stdlib] [--no-redefinitions] <file or dir>...\n  scanml check [--staged] [--root <dir>] [--policy <file>]\n  scanml version"
             );
             ExitCode::from(2)
         }
@@ -36,16 +36,16 @@ fn parse(files: &[String]) -> ExitCode {
                 continue;
             }
         };
-        match scanml::parse_file(f, &text) {
-            Ok(m) => {
-                for r in &m.roots {
-                    print_tree(r, 0);
-                }
-            }
-            Err(e) => {
-                eprintln!("{e}");
-                code = ExitCode::FAILURE;
-            }
+        let (m, faults) = scanml::parse_file_all(f, &text);
+        for r in &m.roots {
+            print_tree(r, 0);
+        }
+        for e in &faults {
+            eprintln!("{e}");
+        }
+        if !faults.is_empty() {
+            eprintln!("{}", summary(&faults));
+            code = ExitCode::FAILURE;
         }
     }
     code
@@ -181,9 +181,10 @@ fn check(args: &[String]) -> ExitCode {
 fn resolve(args: &[String]) -> ExitCode {
     let root = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let with_stdlib = !args.iter().any(|a| a == "--no-stdlib");
+    let redefinitions = !args.iter().any(|a| a == "--no-redefinitions");
     let paths: Vec<String> = args
         .iter()
-        .filter(|a| *a != "--no-stdlib")
+        .filter(|a| *a != "--no-stdlib" && *a != "--no-redefinitions")
         .cloned()
         .collect();
     let sources = match gate::sources_under(&root, &paths) {
@@ -195,14 +196,17 @@ fn resolve(args: &[String]) -> ExitCode {
     };
     let mut models = Vec::new();
     let mut code = ExitCode::SUCCESS;
+    let mut parse_faults = 0usize;
     for s in &sources {
-        match scanml::parse_file(&s.path, &s.text) {
-            Ok(m) => models.push(m),
-            Err(e) => {
-                eprintln!("{e}");
-                code = ExitCode::FAILURE;
-            }
+        let (m, faults) = scanml::parse_file_all(&s.path, &s.text);
+        for e in &faults {
+            eprintln!("{e}");
         }
+        parse_faults = parse_faults.saturating_add(faults.len());
+        models.push(m);
+    }
+    if parse_faults > 0 {
+        code = ExitCode::FAILURE;
     }
     let n = models.len();
     if with_stdlib {
@@ -214,16 +218,26 @@ fn resolve(args: &[String]) -> ExitCode {
             }
         }
     }
-    let unresolved = scanml::resolve::check_scoped(&models, n);
+    let unresolved = scanml::resolve::check_names_with(&models, n, true, redefinitions);
     for u in &unresolved {
         eprintln!("{u}");
     }
     if unresolved.is_empty() {
-        if code == ExitCode::SUCCESS {
+        if parse_faults == 0 {
             println!("ok: {n} files");
+        } else {
+            eprintln!("{parse_faults} syntax fault(s) in {n} files");
         }
     } else {
-        eprintln!("{} in {n} files", summary(&unresolved));
+        eprintln!(
+            "{} in {n} files{}",
+            summary(&unresolved),
+            if parse_faults > 0 {
+                format!(", after {parse_faults} syntax fault(s)")
+            } else {
+                String::new()
+            }
+        );
         code = ExitCode::FAILURE;
     }
     code

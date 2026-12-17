@@ -16,6 +16,18 @@ use std::collections::{HashMap, HashSet};
 /// file defines, each once, with the references under it as notes.
 pub type Unresolved = Diagnostic;
 
+/// `variant x;` or `variant x { }` with no kind word and no type: a
+/// reference to the usage `x` in scope.
+fn is_bare_variant(el: &Element) -> bool {
+    el.kind == Kind::Usage(String::new())
+        && el.name.is_some()
+        && el.prefixes.iter().any(|p| p == "variant")
+        && !el
+            .refs
+            .iter()
+            .any(|r| matches!(r.role, RefRole::Typing | RefRole::Specialization))
+}
+
 /// A miss, before the root-cause pass sorts it.
 struct Miss {
     /// The scopes the lookup started from, in order.
@@ -61,6 +73,9 @@ struct Scope {
     is_end: bool,
     /// The connector ends as written: `connect a to b` holds `a` and `b`.
     ends: Vec<QName>,
+    /// For a metadata definition: the `baseType` its semantic metadata
+    /// names, so `#tag x` subsets that feature.
+    base_type: Option<QName>,
 }
 
 /// The symbol table of a set of models.
@@ -117,6 +132,7 @@ impl Resolver {
                 parent: None,
                 is_end: false,
                 ends: Vec::new(),
+                base_type: None,
             });
             ix.file_scopes.insert(file);
             for r in &m.roots {
@@ -172,6 +188,7 @@ impl Resolver {
                 parent: Some(owner),
                 is_end: true,
                 ends: Vec::new(),
+                base_type: None,
             });
             if let Some(s) = self.scopes.get_mut(owner) {
                 s.members.insert(name, sid);
@@ -262,6 +279,16 @@ impl Resolver {
         {
             kind = Kind::Usage("occurrence".into());
         }
+        // `objective o { }` and `subject s;` are usages of those kinds.
+        if kind == Kind::Usage(String::new()) {
+            if let Some(k) = el
+                .prefixes
+                .iter()
+                .find(|p| matches!(p.as_str(), "objective" | "subject"))
+            {
+                kind = Kind::Usage(k.clone());
+            }
+        }
         let mut extra_specialization: Option<QName> = None;
         let name = match (&el.name, &el.kind) {
             (Some(n), _) => Some(n.clone()),
@@ -278,6 +305,33 @@ impl Resolver {
                 extra_specialization = Some(r.name.clone());
                 r.name.chain.last().or(r.name.parts.last()).cloned()
             }
+            // `satisfy R by t { ... }`: a requirement usage that subsets `R`,
+            // so its body sees the members of `R`.
+            (None, Kind::Relationship(k))
+                if el.has_body
+                    && matches!(
+                        k.as_str(),
+                        "satisfy"
+                            | "verify"
+                            | "include"
+                            | "assert"
+                            | "require"
+                            | "frame"
+                            | "render"
+                    ) =>
+            {
+                let r = el.refs.iter().find(|r| r.role == RefRole::Target)?;
+                kind = Kind::Usage(
+                    match k.as_str() {
+                        "assert" => "constraint",
+                        "render" => "rendering",
+                        _ => "requirement",
+                    }
+                    .into(),
+                );
+                extra_specialization = Some(r.name.clone());
+                r.name.chain.last().or(r.name.parts.last()).cloned()
+            }
             (None, Kind::Relationship(_)) => {
                 for m in &el.members {
                     self.add_member(m, parent.unwrap_or(0), parent_path);
@@ -285,12 +339,36 @@ impl Resolver {
                 return None;
             }
             // An unnamed redefinition takes the name of what it redefines.
+            // An unnamed `return` parameter is `result`.
             (None, _) => el
                 .refs
                 .iter()
                 .find(|r| r.role == RefRole::Redefinition)
-                .and_then(|r| r.name.chain.last().or(r.name.parts.last()).cloned()),
+                .and_then(|r| r.name.chain.last().or(r.name.parts.last()).cloned())
+                .or_else(|| {
+                    el.prefixes
+                        .iter()
+                        .any(|p| p == "return")
+                        .then(|| "result".to_string())
+                }),
         };
+        // `:>> baseType = systems meta SysML::Usage;` in a metadata
+        // definition: `#tag x` then subsets `systems`.
+        if name.as_deref() == Some("baseType") {
+            if let (Some(p), Some(v)) = (parent, el.value.as_deref()) {
+                let q = match v {
+                    Expr::Classify(_, Some(inner), _) => match inner.as_ref() {
+                        Expr::Ref(q) => Some(q.clone()),
+                        _ => None,
+                    },
+                    Expr::Ref(q) => Some(q.clone()),
+                    _ => None,
+                };
+                if let Some(ps) = self.scopes.get_mut(p) {
+                    ps.base_type = q;
+                }
+            }
+        }
         let id = self.scopes.len();
         let mut path = parent_path.to_vec();
         path.push(name.clone().unwrap_or_else(|| format!("#{id}")));
@@ -306,6 +384,35 @@ impl Resolver {
             .map(|r| r.name.clone())
             .collect();
         specializations.extend(extra_specialization);
+        let has_type = el
+            .refs
+            .iter()
+            .any(|r| matches!(r.role, RefRole::Typing | RefRole::Specialization));
+        // `assert massLimitation { ... }`: a usage of the constraint it names.
+        // `variant '6cylEngine' { ... }` in `part def EngineChoices`: a usage
+        // of the variation definition that holds it.
+        if let (Kind::Usage(_), false) = (&kind, has_type) {
+            if el.prefixes.iter().any(|p| p == "assert") {
+                if let Some(n) = &name {
+                    specializations.push(QName {
+                        parts: vec![n.clone()],
+                        chain: Vec::new(),
+                        span: el.span,
+                    });
+                }
+            }
+            // `variant '6cylEngine' { ... }` with no kind word references
+            // the usage of that name in scope, as the pilot reads it.
+            if is_bare_variant(el) {
+                if let Some(n) = &name {
+                    specializations.push(QName {
+                        parts: vec![n.clone()],
+                        chain: Vec::new(),
+                        span: el.span,
+                    });
+                }
+            }
+        }
         // `ref action grind = grinder.grindBeans;`: an untyped usage bound
         // to a feature has that feature's members.
         if matches!(kind, Kind::Usage(_)) && !el.refs.iter().any(|r| r.role == RefRole::Typing) {
@@ -352,6 +459,7 @@ impl Resolver {
             parent,
             is_end: el.prefixes.iter().any(|p| p == "end"),
             ends,
+            base_type: None,
         });
         self.ids.insert(std::ptr::from_ref(el) as usize, id);
         if let Some(name) = name {
@@ -479,6 +587,75 @@ impl Resolver {
     /// Whether a connector end or statement target names a feature.
     pub fn feature_resolves(&self, from: Option<usize>, name: &QName) -> bool {
         self.feature(from, name).is_some() || self.standard_not_loaded(name)
+    }
+
+    /// Whether a redefinition or subsetting target names a feature other
+    /// than the element itself. An unnamed redefinition carries the name it
+    /// redefines, so a hit on the element is not a hit: the inherited member
+    /// of the owner is looked for past it.
+    pub fn redefinition_resolves(
+        &self,
+        scope: Option<usize>,
+        own: Option<usize>,
+        unnamed: bool,
+        name: &QName,
+    ) -> bool {
+        let hit = self
+            .feature(own.or(scope), name)
+            .or_else(|| self.feature(scope, name));
+        match (hit, own) {
+            // A named element may name itself: the name resolves.
+            (Some(h), Some(id)) if h != id || !unnamed => return true,
+            (Some(_), None) => return true,
+            _ => {}
+        }
+        // An unnamed redefinition carries the name it redefines, so the hit
+        // above was the element itself. The target is an inherited member
+        // of the owner, or of the prefix: look in every base, since a
+        // feature redefined in one base is absent from another.
+        if let (Some(sc), Some(id)) = (scope, own) {
+            if name.chain.is_empty() {
+                let last = name.last().to_string();
+                let prefix_scope = match name.parts.len() {
+                    0 => None,
+                    1 => Some(sc),
+                    n => {
+                        let q = QName {
+                            parts: name
+                                .parts
+                                .get(..n.saturating_sub(1))
+                                .unwrap_or_default()
+                                .to_vec(),
+                            chain: Vec::new(),
+                            span: name.span,
+                        };
+                        self.resolve(own.or(scope), &q)
+                    }
+                };
+                if let Some(p) = prefix_scope {
+                    let mut seen = HashSet::new();
+                    let mut stack = self.base_scopes(p);
+                    while let Some(b) = stack.pop() {
+                        if !seen.insert(b) {
+                            continue;
+                        }
+                        if let Some(h) = self.lookup_member(b, &last, false) {
+                            if h != id {
+                                return true;
+                            }
+                        }
+                        stack.extend(self.base_scopes(b));
+                    }
+                }
+            }
+            if self
+                .resolve_excluding(sc, name, id)
+                .is_some_and(|h| h != id)
+            {
+                return true;
+            }
+        }
+        self.standard_not_loaded(name)
     }
 
     /// Whether a statement target names a usage: `satisfy R by p` names a
@@ -701,6 +878,13 @@ impl Resolver {
                 if t != id && !out.contains(&t) {
                     out.push(t);
                 }
+                // `#tag x` where `tag` is semantic metadata with a
+                // `baseType`: `x` subsets that feature.
+                if let Some(b) = self.semantic_base(t) {
+                    if b != id && !out.contains(&b) {
+                        out.push(b);
+                    }
+                }
             }
         }
         // A usage named as a member its parent inherits redefines that
@@ -717,12 +901,71 @@ impl Resolver {
                 }
             }
         }
+        // A case has one `objective` and one `subject`: an `objective` or
+        // `subject` usage redefines the one its parent inherits, whatever
+        // its name.
+        if let (Kind::Usage(k), Some(parent)) = (&scope.kind, scope.parent) {
+            if matches!(k.as_str(), "objective" | "subject") {
+                let mut seen = HashSet::new();
+                for b in self.base_scopes(parent) {
+                    for h in self.members_of_kind(b, k, &mut seen) {
+                        if h != id && !out.contains(&h) {
+                            out.push(h);
+                        }
+                    }
+                }
+            }
+        }
         for t in self.implicit_base_ids(id) {
             if t != id && !out.contains(&t) {
                 out.push(t);
             }
         }
         out
+    }
+
+    /// The members of a scope, and of its bases, whose usage kind is `kind`.
+    fn members_of_kind(&self, id: usize, kind: &str, seen: &mut HashSet<usize>) -> Vec<usize> {
+        if !seen.insert(id) {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        if let Some(s) = self.scopes.get(id) {
+            let mut ids: Vec<usize> = s.members.values().copied().collect();
+            ids.sort_unstable();
+            for m in ids {
+                if self
+                    .scopes
+                    .get(m)
+                    .is_some_and(|ms| matches!(&ms.kind, Kind::Usage(k) if k == kind))
+                {
+                    out.push(m);
+                }
+            }
+        }
+        for b in self.base_scopes(id) {
+            out.extend(self.members_of_kind(b, kind, seen));
+        }
+        out
+    }
+
+    /// The feature a metadata definition's `baseType` names, resolved from
+    /// the definition's own scope. Inherited from the definition's bases
+    /// when it has none of its own.
+    fn semantic_base(&self, t: usize) -> Option<usize> {
+        let s = self.scopes.get(t)?;
+        if !matches!(&s.kind, Kind::Definition(k) if k == "metadata") {
+            return None;
+        }
+        if let Some(q) = &s.base_type {
+            return self.feature(Some(t), q);
+        }
+        for b in self.base_scopes(t) {
+            if let Some(h) = self.semantic_base(b) {
+                return Some(h);
+            }
+        }
+        None
     }
 
     /// The scopes of the implicit bases of a scope that are loaded.
@@ -868,6 +1111,13 @@ pub fn check(models: &[Model]) -> Vec<Unresolved> {
     check_scoped(models, models.len())
 }
 
+/// As `check_scoped`, with the redefinition and subsetting targets checked
+/// too. The gate turns this on by `[names] redefinitions`.
+#[must_use]
+pub fn check_with_redefinitions(models: &[Model], report: usize) -> Vec<Unresolved> {
+    check_names_with(models, report, true, true)
+}
+
 /// As `check`, over the first `report` models, with the rest, such as the
 /// standard library, loaded for resolution only.
 #[must_use]
@@ -879,9 +1129,24 @@ pub fn check_scoped(models: &[Model], report: usize) -> Vec<Unresolved> {
 /// are not checked.
 #[must_use]
 pub fn check_names(models: &[Model], report: usize, expressions: bool) -> Vec<Unresolved> {
+    check_names_with(models, report, expressions, false)
+}
+
+/// As `check_names`. With `redefinitions` true, a redefinition `:>>` or a
+/// subsetting `:>` target must name a feature in scope or inherited.
+#[must_use]
+pub fn check_names_with(
+    models: &[Model],
+    report: usize,
+    expressions: bool,
+    redefinitions: bool,
+) -> Vec<Unresolved> {
     let ix = Resolver::build(models);
     let mut out = Vec::new();
     let mut misses: Vec<Miss> = Vec::new();
+    // Scopes whose own typing or specialization failed, so their
+    // redefinitions are follow-on faults.
+    let failed_typing: RefCell<HashSet<usize>> = RefCell::new(HashSet::new());
     let reported = models.get(..report).unwrap_or(models);
     for m in reported {
         for r in &m.roots {
@@ -941,7 +1206,23 @@ pub fn check_names(models: &[Model], report: usize, expressions: bool) -> Vec<Un
                     role = MissRole::Import;
                     ix.resolves(from, &r.name)
                 }
-                RefRole::Typing | RefRole::Specialization => ix.resolves(from, &r.name),
+                RefRole::Typing | RefRole::Specialization => {
+                    let ok = ix.resolves(from, &r.name);
+                    if !ok {
+                        if let Some(id) = own {
+                            failed_typing.borrow_mut().insert(id);
+                        }
+                    }
+                    ok
+                }
+                // A redefinition or subsetting names an inherited feature.
+                // When the owner's own typing failed, every redefinition
+                // under it fails with it: that is the typing's fault, so it
+                // is not reported again.
+                RefRole::Redefinition | RefRole::Subsetting if redefinitions => {
+                    let owner_failed = scope.is_some_and(|sc| failed_typing.borrow().contains(&sc));
+                    owner_failed || ix.redefinition_resolves(scope, own, el.name.is_none(), &r.name)
+                }
                 // `expose P::*` names a namespace or a member.
                 RefRole::Target if expose => ix.resolves(from, &r.name),
                 // A connector end is a feature path, looked up from the connector's
@@ -983,6 +1264,24 @@ pub fn check_names(models: &[Model], report: usize, expressions: bool) -> Vec<Un
                     name: r.name.clone(),
                     role,
                 });
+            }
+        }
+        // A bare variant must name a usage in scope.
+        if redefinitions && is_bare_variant(el) {
+            if let Some(n) = &el.name {
+                let q = QName {
+                    parts: vec![n.clone()],
+                    chain: Vec::new(),
+                    span: el.span,
+                };
+                if !ix.redefinition_resolves(scope, own, true, &q) {
+                    misses.push(Miss {
+                        from: [own.or(scope), scope],
+                        path: m.path.clone(),
+                        name: q,
+                        role: MissRole::Name,
+                    });
+                }
             }
         }
         if !expressions {
