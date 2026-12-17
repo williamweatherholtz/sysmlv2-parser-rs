@@ -244,3 +244,123 @@ fn a_statement_target_that_does_not_exist_is_reported() {
         );
     }
 }
+
+fn resolves(text: &str) -> Vec<String> {
+    gate::run(
+        &[Source {
+            path: "m.sysml".into(),
+            text: text.into(),
+        }],
+        &gate::Policy::parse("").unwrap(),
+        &[],
+    )
+}
+
+// Shapes found in community models: Douglass's SysML v2 MasterClass,
+// elan8's drone, the sysmlv2-book coffee machine, cnscockburn's ship.
+
+#[test]
+fn a_named_metadata_usage_with_a_type() {
+    let p = root_member(
+        "package P { metadata def Info; part x { @info : Info { } } }",
+        "x",
+    );
+    let m = &p.members[0];
+    assert_eq!(m.kind, Kind::Usage("metadata".into()));
+    assert_eq!(m.name.as_deref(), Some("info"));
+}
+
+#[test]
+fn a_short_name_before_a_bare_name() {
+    let e = root_member(
+        "package P { enum def Gas { <o2> Oxygen; <he> Helium; } }",
+        "Gas",
+    );
+    assert_eq!(e.members[0].name.as_deref(), Some("Oxygen"));
+    assert_eq!(e.members[0].short_name.as_deref(), Some("o2"));
+    assert_eq!(e.members.len(), 2);
+}
+
+#[test]
+fn a_default_value_with_assignment_form() {
+    let d = root_member(
+        "package P { part def D { attribute n : Real default := 0; } }",
+        "D",
+    );
+    assert!(d.members[0].value.is_some());
+}
+
+#[test]
+fn a_transition_from_a_qualified_source() {
+    let s = root_member(
+        "package P { state def S { state Off; transition Actions::Action::start then Off; } }",
+        "S",
+    );
+    let t = &s.members[1];
+    assert_eq!(t.kind, Kind::Usage("transition".into()));
+    assert_eq!(t.name, None);
+    assert_eq!(t.refs[0].name.text(), "Actions::Action::start");
+}
+
+#[test]
+fn a_qualified_segment_inside_a_feature_chain() {
+    let a = root_member(
+        "package P { action a { action b { out n; } succession flow b.n.P::x to b.n; } }",
+        "a",
+    );
+    let f = &a.members[1];
+    assert_eq!(f.refs[0].name.text(), "b.n.P::x");
+}
+
+#[test]
+fn an_if_step_in_a_use_case_body() {
+    let u = root_member(
+        "package P { use case u { action a; if not x then a; if y { action b; } else { action c; } } }",
+        "u",
+    );
+    assert_eq!(u.members[1].kind, Kind::Relationship("if".into()));
+    assert_eq!(u.members[3].kind, Kind::Relationship("if".into()));
+}
+
+#[test]
+fn a_transition_effect_ends_at_then() {
+    let s = root_member(
+        "package P { action def E; state def S { state a; state b; transition t first a do action effect : E then b; } }",
+        "S",
+    );
+    let t = &s.members[2];
+    assert_eq!(t.members[0].name.as_deref(), Some("effect"));
+    assert_eq!(t.members[0].refs[0].name.text(), "E");
+    assert!(t.refs.iter().any(|r| r.name.text() == "b"), "{:?}", t.refs);
+}
+
+#[test]
+fn a_timeslice_is_an_occurrence() {
+    let faults = resolves(
+        "package P { occurrence def O { timeslice rampUp; snapshot t0; constraint { rampUp.startShot != t0.endShot } } }",
+    );
+    assert_eq!(faults, [] as [String; 0]);
+}
+
+#[test]
+fn a_perform_does_not_hide_the_action_it_performs() {
+    let faults =
+        resolves("package P { action def F { action pumpIn; while true { perform pumpIn; } } }");
+    assert_eq!(faults, [] as [String; 0]);
+}
+
+#[test]
+fn an_assignment_does_not_hide_the_typed_return() {
+    let faults = resolves(
+        "package P { item def R { attribute d : ScalarValues::Real; } calc def C { return r : R; } case def K { return planned : R; planned = C(); objective { require constraint { planned.d > 0 } } } }",
+    );
+    assert_eq!(faults, [] as [String; 0]);
+}
+
+#[test]
+fn a_single_import_brings_the_short_name() {
+    let faults = resolves(
+        "package P { private import SI::volt; private import ScalarValues::Real; attribute v : Real = 12.0 [V]; }",
+    );
+    assert_eq!(faults, [] as [String; 0]);
+}

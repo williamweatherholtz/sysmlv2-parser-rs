@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Shapes from community models, with a test each: a named metadata usage `@info : Info { }`, a short name before a bare name `<o2> Oxygen;`, `default := expr`, a transition from a qualified source `transition Actions::Action::start then Off;`, a qualified segment inside a feature chain, `if` steps in a use case or case body, a transition effect that ends at its `then`.
+- Resolver: a `timeslice` or `snapshot` usage is an occurrence, so `rampUp.startShot` resolves. An untyped member never hides an earlier member of the same name, so `perform pumpIn;` finds `action pumpIn;` and `r = f();` finds `return r : R;`. A single import brings the short name: `import SI::volt;` brings `V`.
+- Four community repositories parse whole, 259 files: the SysML v2 MasterClass models, the elan8 drone and office examples, the sysmlv2-book coffee machine and the cnscockburn ship.
+
 - `tests/discipline.rs`: a targeted test for every class of behavior the discipline rules enforce, 81 cases: homes, typing and its exemptions, library types, owned usages, library imports, requirement constraints, units, naming, coverage, approved connections, metadata, statements, append-only diff lines.
 - Statement targets resolve: `satisfy`, `verify`, `allocate`, `perform`, `exhibit`, `include`, `first`, `then`. A `perform a.b;` is looked up past the member it declares.
 - A `use case def` inherits `start` and `done`. A `verify x :>> r;` and a `then timeslice t { }` declare a usage. A message payload `of fuel : Fuel` is a member, so `m.fuel` resolves. A `then accept ...;` nests the step.

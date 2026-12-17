@@ -157,6 +157,15 @@ impl Resolver {
         // An unnamed statement such as `then action a {}` or `if x { ... }`
         // owns nothing: its members belong to the enclosing scope.
         let mut kind = el.kind.clone();
+        // `timeslice rampUp;`: an occurrence, so `rampUp.startShot` resolves.
+        if kind == Kind::Usage(String::new())
+            && el
+                .prefixes
+                .iter()
+                .any(|p| matches!(p.as_str(), "timeslice" | "snapshot" | "portion"))
+        {
+            kind = Kind::Usage("occurrence".into());
+        }
         let mut extra_specialization: Option<QName> = None;
         let name = match (&el.name, &el.kind) {
             (Some(n), _) => Some(n.clone()),
@@ -220,8 +229,17 @@ impl Resolver {
         if let Some(name) = name {
             self.by_path.insert(path.clone(), id);
             let at_root = parent.is_none_or(|p| self.file_scopes.contains(&p));
+            let typed = el.refs.iter().any(|r| r.role == RefRole::Typing);
+            // `action pumpIn;` then `perform pumpIn;`, or `return r : R;`
+            // then `r = f();`: an untyped member never hides an earlier one.
+            let hides = !typed
+                && parent
+                    .and_then(|p| self.scopes.get(p))
+                    .is_some_and(|ps| ps.members.contains_key(&name));
             if let Some(s) = parent.and_then(|p| self.scopes.get_mut(p)) {
-                s.members.insert(name.clone(), id);
+                if !hides {
+                    s.members.insert(name.clone(), id);
+                }
                 if let Some(short) = &el.short_name {
                     s.members.insert(short.clone(), id);
                 }
@@ -315,7 +333,13 @@ impl Resolver {
     /// A member named `seg` of `id`, of its type, or of what its type
     /// specializes.
     fn owned_or_inherited(&self, id: usize, seg: &str) -> Option<usize> {
-        self.lookup_member(id, seg, true)
+        // `a.B::c`: a qualified segment descends through its parts.
+        let mut parts = seg.split("::");
+        let mut cur = self.lookup_member(id, parts.next()?, true)?;
+        for p in parts {
+            cur = self.lookup_member(cur, p, false)?;
+        }
+        Some(cur)
     }
 
     /// Whether a connector end or statement target names a feature.
@@ -428,6 +452,18 @@ impl Resolver {
                 "" => {
                     if imp.target.last().map(String::as_str) == Some(name) {
                         return self.lookup_from(id, &imp.target, 1);
+                    }
+                    // `import SI::volt;` brings `V`, its short name.
+                    if let Some(t) = self.lookup_from(id, &imp.target, 1) {
+                        let by_short = self
+                            .scopes
+                            .get(t)
+                            .and_then(|ts| ts.parent)
+                            .and_then(|p| self.scopes.get(p))
+                            .is_some_and(|ps| ps.members.get(name) == Some(&t));
+                        if by_short {
+                            return Some(t);
+                        }
                     }
                 }
                 "*" => {

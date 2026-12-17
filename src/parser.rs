@@ -288,6 +288,9 @@ const EXPRESSION_BODIES: &[&str] = &[
 /// statements, and a bare expression is a step.
 const CONTROL_BODIES: &[&str] = &[
     "action",
+    "use case",
+    "case",
+    "analysis",
     "state",
     "transition",
     "then",
@@ -348,6 +351,9 @@ const EXPRESSION_STARTERS: &[&str] = &[
 struct Parser {
     /// The short name of the name just read, see `name_with_short`.
     last_short: Option<String>,
+    /// Inside the effect of a transition: a `then` ends the effect, it
+    /// belongs to the transition.
+    in_effect: bool,
     toks: Vec<Token>,
     classes: Vec<Class>,
     cur: Cursor,
@@ -368,6 +374,7 @@ pub fn parse_file(path: &str, src: &str) -> PResult<Model> {
     let len = toks.len().max(1);
     let mut p = Parser {
         last_short: None,
+        in_effect: false,
         toks,
         classes,
         cur: Cursor::new(len),
@@ -501,7 +508,14 @@ impl Parser {
         let mut name = self.qname()?;
         while self.is_punct(".") && matches!(self.peek_at(1), Tok::Ident(_) | Tok::Quoted(_)) {
             self.bump();
-            name.chain.push(self.ident()?);
+            let mut seg = self.ident()?;
+            // `a.b.C::d`: a chain segment may be a qualified name.
+            while self.is_punct("::") && matches!(self.peek_at(1), Tok::Ident(_) | Tok::Quoted(_)) {
+                self.bump();
+                seg.push_str("::");
+                seg.push_str(&self.ident()?);
+            }
+            name.chain.push(seg);
         }
         Ok(name)
     }
@@ -756,7 +770,7 @@ impl Parser {
                 Tok::Punct(".") => matches!(self.peek_at(1), Tok::Number(_)),
                 Tok::Ident(w) => {
                     EXPRESSION_STARTERS.contains(&w.as_str())
-                        || (w == "if" && in_expression_body)
+                        || (w == "if" && in_expression_body && !in_control_body)
                         || (in_expression_body && matches!(self.peek_at(1), Tok::Punct("}")))
                 }
                 _ => false,
@@ -785,6 +799,12 @@ impl Parser {
                 // `@Name;` is a metadata usage.
                 Tok::Punct("@") => {
                     self.bump();
+                    // `@reqInfo : RequirementInfo { }`: a named metadata usage.
+                    if matches!(self.peek(), Tok::Ident(_) | Tok::Quoted(_))
+                        && matches!(self.peek_at(1), Tok::Punct(":"))
+                    {
+                        el.name = Some(self.ident()?);
+                    }
                     self.eat_punct(":");
                     let name = self.qname()?;
                     el.kind = Kind::Usage("metadata".into());
@@ -877,6 +897,10 @@ impl Parser {
             if self.is_relation_word(w) && !matches!(w.as_str(), "then" | "first") {
                 return self.after_kind(el, "", parent_kind);
             }
+        }
+        // `<o2> Oxygen;`: a short name, then the name.
+        if self.is_punct("<") && matches!(self.peek_at(1), Tok::Ident(_)) {
+            return self.after_kind(el, "", parent_kind);
         }
         if matches!(self.peek(), Tok::Ident(_) | Tok::Quoted(_)) {
             let usage_follows = matches!(
@@ -1021,6 +1045,7 @@ impl Parser {
                     "succession" | "succession flow" | "flow" | "binding" | "message" | "connector"
                 );
                 let end_follows = matches!(self.peek_at(1), Tok::Punct("."))
+                    || (kind == "transition" && matches!(self.peek_at(1), Tok::Punct("::")))
                     || (connector
                         && (self.is_kw_at(1, "then")
                             || self.is_kw_at(1, "to")
@@ -1067,7 +1092,9 @@ impl Parser {
         // Feature value.
         if self.is_punct("=") || self.is_punct(":=") || self.is_kw("default") {
             if self.eat_kw("default") {
-                self.eat_punct("=");
+                if !self.eat_punct("=") {
+                    self.eat_punct(":=");
+                }
             } else {
                 self.bump();
             }
@@ -1218,6 +1245,9 @@ impl Parser {
                 Tok::Punct(";") if depth == 0 => return Ok(()),
                 Tok::Punct("{") if depth == 0 => return Ok(()),
                 Tok::Punct("}") if depth == 0 => return Ok(()),
+                // `do action effect : E then stateB;`: the `then` is the
+                // transition's, not the effect's.
+                Tok::Ident(w) if depth == 0 && w == "then" && self.in_effect => return Ok(()),
                 Tok::Punct("(") if depth == 0 && last_word == "connect" => {
                     self.end_list(el)?;
                 }
@@ -1284,7 +1314,11 @@ impl Parser {
                     self.bump();
                     let span = self.span();
                     if self.declaration_follows(0) {
-                        let mut effect = self.feature(None)?;
+                        let was = self.in_effect;
+                        self.in_effect = true;
+                        let effect = self.feature(None);
+                        self.in_effect = was;
+                        let mut effect = effect?;
                         effect.name.get_or_insert_with(|| "effect".into());
                         el.members.push(effect);
                     } else if let Tok::Ident(sh) = self.peek().clone() {
@@ -1940,6 +1974,9 @@ impl Parser {
             self.eat_punct(";");
             Ok(())
         } else if self.eat_punct(";") {
+            Ok(())
+        } else if self.in_effect && self.is_kw("then") {
+            // The effect of a transition ends where its `then` starts.
             Ok(())
         } else {
             Err(self.err(format!(
