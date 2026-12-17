@@ -44,18 +44,31 @@ fn an_import_needs_a_visibility_word() {
     // SysML.xtext line 240: `ImportPrefix: visibility = VisibilityIndicator 'import'`.
     let e = parse_error("q1.sysml", "package Q { import ScalarValues::*; }");
     assert!(e.contains("public") && e.contains("private"), "{e}");
-    assert_eq!(parse_error("ok.sysml", "package Q { private import ScalarValues::*; }"), "");
-    assert_eq!(parse_error("ok.kerml", "package Q { public import ScalarValues::*; }"), "");
+    assert_eq!(
+        parse_error("ok.sysml", "package Q { private import ScalarValues::*; }"),
+        ""
+    );
+    assert_eq!(
+        parse_error("ok.kerml", "package Q { public import ScalarValues::*; }"),
+        ""
+    );
 }
 
 #[test]
 fn an_import_resolves_whatever_order_the_imports_come_in() {
     // Pilot q5, q6: 0 issues. Before the fix, scanml failed both.
-    let order_a = "package T { public import Real; public import RealFunctions::*; attribute x : Real; }";
-    let order_b = "package T { public import Real; public import ScalarValues::*; attribute x : Real; }";
-    let order_c = "package T { public import RealFunctions::*; public import Real; attribute x : Real; }";
+    let order_a =
+        "package T { public import Real; public import RealFunctions::*; attribute x : Real; }";
+    let order_b =
+        "package T { public import Real; public import ScalarValues::*; attribute x : Real; }";
+    let order_c =
+        "package T { public import RealFunctions::*; public import Real; attribute x : Real; }";
     for src in [order_a, order_b, order_c] {
-        assert_eq!(unresolved(&[("t.sysml", src)]), Vec::<String>::new(), "{src}");
+        assert_eq!(
+            unresolved(&[("t.sysml", src)]),
+            Vec::<String>::new(),
+            "{src}"
+        );
     }
 }
 
@@ -64,7 +77,10 @@ fn a_private_import_is_not_re_exported() {
     // Pilot v1: `Couldn't resolve reference to Type 'Real'`.
     let src = "package A { private import ScalarValues::*; part def P; }\n\
                package B { private import A::*; attribute x : Real; part p : P; }";
-    assert_eq!(unresolved(&[("v1.sysml", src)]), vec!["unresolved name Real"]);
+    assert_eq!(
+        unresolved(&[("v1.sysml", src)]),
+        vec!["unresolved name Real"]
+    );
 }
 
 // ---- keywords: pilot probe v4, grammar keyword lists ----
@@ -99,8 +115,12 @@ fn a_kerml_file_reserves_its_own_keywords_only() {
 #[test]
 fn a_bare_accept_names_the_payload_type() {
     // Pilot v2: `Couldn't resolve reference to Type 'nope'`.
-    let src = "package V { state def S { state a; state b; transition first a accept nope then b; } }";
-    assert_eq!(unresolved(&[("v2.sysml", src)]), vec!["unresolved name nope"]);
+    let src =
+        "package V { state def S { state a; state b; transition first a accept nope then b; } }";
+    assert_eq!(
+        unresolved(&[("v2.sysml", src)]),
+        vec!["unresolved name nope"]
+    );
     let ok = "package V { attribute def Sig; state def S { state a; state b; transition first a accept Sig then b; } }";
     assert_eq!(unresolved(&[("ok.sysml", ok)]), Vec::<String>::new());
 }
@@ -118,14 +138,26 @@ fn an_accept_with_a_trigger_names_the_payload() {
 fn a_sysml_succession_names_its_source_after_first() {
     // Pilot v3: `no viable alternative at input 'succession'`. Grammar
     // SysML.xtext line 1031: `( SuccessionKeyword UsageDeclaration? )? 'first' ... 'then'`.
-    let e = parse_error("v3.sysml", "package V { action def A { action x; action y; succession x then y; } }");
+    let e = parse_error(
+        "v3.sysml",
+        "package V { action def A { action x; action y; succession x then y; } }",
+    );
     assert!(e.contains("first"), "{e}");
     assert_eq!(
-        parse_error("ok.sysml", "package V { action def A { action x; action y; succession first x then y; } }"),
+        parse_error(
+            "ok.sysml",
+            "package V { action def A { action x; action y; succession first x then y; } }"
+        ),
         ""
     );
     // KerML.xtext line 896: `'first'? ConnectorEndMember 'then' ...`.
-    assert_eq!(parse_error("ok.kerml", "package V { behavior B { step x; step y; succession x then y; } }"), "");
+    assert_eq!(
+        parse_error(
+            "ok.kerml",
+            "package V { behavior B { step x; step y; succession x then y; } }"
+        ),
+        ""
+    );
 }
 
 // ---- metadata bodies: pilot probe v5 ----
@@ -138,7 +170,8 @@ fn a_metadata_body_holds_redefinitions_only() {
     assert!(parse_error("v5.sysml", bad).contains("redefinitions only"));
     let ok = "package V { private import ScalarValues::*; metadata def M { attribute n : String; } part def P { @M { :>> n = \"x\"; } } part def Q { @M { n = \"x\"; } } }";
     assert_eq!(parse_error("ok.sysml", ok), "");
-    let def = "package V { private import ScalarValues::*; metadata def M { attribute n : String; } }";
+    let def =
+        "package V { private import ScalarValues::*; metadata def M { attribute n : String; } }";
     assert_eq!(parse_error("def.sysml", def), "");
 }
 
@@ -158,7 +191,10 @@ fn an_untyped_usage_bound_to_a_feature_has_that_features_members() {
             bind grind.grounds = mix.g;\n\
             bind grind.nope = mix.g;\n\
         }\n}";
-    assert_eq!(unresolved(&[("e1.sysml", src)]), vec!["unresolved name grind.nope"]);
+    assert_eq!(
+        unresolved(&[("e1.sysml", src)]),
+        vec!["unresolved name grind.nope"]
+    );
 }
 
 #[test]
@@ -179,7 +215,10 @@ fn a_connector_end_has_the_members_of_what_it_connects() {
                 flow source.nope to target.fluidFlow;\n\
             }\n\
         }\n}";
-    assert_eq!(unresolved(&[("e2.sysml", src)]), vec!["unresolved name source.nope"]);
+    assert_eq!(
+        unresolved(&[("e2.sysml", src)]),
+        vec!["unresolved name source.nope"]
+    );
 }
 
 #[test]
@@ -196,7 +235,10 @@ fn a_declared_end_binds_in_declaration_order() {
                 flow a.nope to b.fluidFlow;\n\
             }\n\
         }\n}";
-    assert_eq!(unresolved(&[("d.sysml", src)]), vec!["unresolved name a.nope"]);
+    assert_eq!(
+        unresolved(&[("d.sysml", src)]),
+        vec!["unresolved name a.nope"]
+    );
 }
 
 // ---- root names: pilot probe c5 ----
@@ -249,7 +291,10 @@ fn a_render_target_must_resolve() {
 #[test]
 fn an_expose_target_must_resolve() {
     let src = "package V { part def P; view v { expose P; expose Nope; } }";
-    assert_eq!(unresolved(&[("x.sysml", src)]), vec!["unresolved name Nope"]);
+    assert_eq!(
+        unresolved(&[("x.sysml", src)]),
+        vec!["unresolved name Nope"]
+    );
 }
 
 // ---- action shorthands with expressions: corpus ActionTest.sysml ----
