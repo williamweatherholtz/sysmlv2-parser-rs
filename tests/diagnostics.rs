@@ -2,6 +2,14 @@
 //! elsewhere, a note that points at it. These tests match on the code and on
 //! the note, not on the wording.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing,
+    clippy::missing_panics_doc
+)]
+
 use scanml::gate::{self, Source};
 use scanml::{parse_file, Code, Diagnostic, Rule, Span};
 
