@@ -323,7 +323,7 @@ const MODIFIER_PREFIXES: &[&str] = &[
 /// `perform action b;`, `entry action c;`.
 const STATEMENT_PREFIXES: &[&str] = &[
     "then", "first", "else", "do", "entry", "exit", "perform", "exhibit", "include", "member",
-    "loop",
+    "loop", "satisfy", "verify",
 ];
 
 /// Action shorthand words after a usage name. They type the action by a
@@ -1221,6 +1221,14 @@ impl Parser {
                 Tok::Punct("(") if depth == 0 && last_word == "connect" => {
                     self.end_list(el)?;
                 }
+                // `message m of x : T = expr from a to b`: a value. In a
+                // binding, `=` separates the two ends.
+                Tok::Punct("=")
+                    if depth == 0 && matches!(&el.kind, Kind::Usage(k) if k == "message") =>
+                {
+                    self.bump();
+                    el.value = Some(Box::new(self.expr()?));
+                }
                 Tok::Punct("(" | "[" | "{") => {
                     depth = depth.saturating_add(1);
                     self.bump();
@@ -1233,18 +1241,33 @@ impl Parser {
                     // `flow of Fuel`, or `flow of fuel : Fuel`: a payload type.
                     last_word = w.clone();
                     self.bump();
+                    // `of fuelCommand : FuelCommand`: the payload is a
+                    // member, so `m.fuelCommand` resolves.
+                    let mut payload = None;
                     if matches!(self.peek(), Tok::Ident(_) | Tok::Quoted(_))
                         && matches!(self.peek_at(1), Tok::Punct(":"))
                     {
+                        let span = self.span();
+                        let mut item = Element::new(Kind::Usage("item".into()), span);
+                        item.name = Some(self.ident()?);
                         self.bump();
-                        self.bump();
+                        payload = Some(item);
                     }
                     if matches!(self.peek(), Tok::Ident(_) | Tok::Quoted(_)) {
                         let name = self.qname()?;
+                        if let Some(item) = payload.as_mut() {
+                            item.refs.push(Reference {
+                                role: RefRole::Typing,
+                                name: name.clone(),
+                            });
+                        }
                         el.refs.push(Reference {
                             role: RefRole::Typing,
                             name,
                         });
+                    }
+                    if let Some(item) = payload {
+                        el.members.push(item);
                     }
                 }
                 Tok::Ident(w)
@@ -1415,6 +1438,18 @@ impl Parser {
                 {
                     i = i.saturating_add(1);
                 }
+                // `then timeslice t2 { }`: a modifier word, then a name.
+                Tok::Ident(_) | Tok::Quoted(_) if i > n => return true,
+                // `verify vmr :>> massRequirement;`: a name that is typed,
+                // specialized, subset or redefined is declared here.
+                Tok::Ident(_) | Tok::Quoted(_)
+                    if matches!(
+                        self.peek_at(i.saturating_add(1)),
+                        Tok::Punct(":" | ":>" | ":>>" | "::>")
+                    ) =>
+                {
+                    return true;
+                }
                 _ => return false,
             }
         }
@@ -1435,6 +1470,16 @@ impl Parser {
         }
         let word = self.ident()?;
         let mut el = Element::new(Kind::Relationship(word.clone()), span);
+        // `then accept sig after 10[SI::s];`: a step led by an action word.
+        if matches!(word.as_str(), "then" | "first") {
+            if let Tok::Ident(next) = self.peek() {
+                if SHORTHANDS.contains(&next.as_str()) {
+                    let step = self.relationship(parent_kind)?;
+                    el.members.push(step);
+                    return Ok(el);
+                }
+            }
+        }
         match word.as_str() {
             // `for x in expr { ... }`: the loop variable is a member.
             "for"

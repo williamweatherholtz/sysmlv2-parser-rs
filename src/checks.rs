@@ -65,6 +65,20 @@ pub fn run(models: &[Model], policy: &Policy) -> Vec<String> {
                         }
                     }
                 }
+                // `satisfy r :>> need by t;` declares a usage: it covers
+                // itself and every feature it redefines or subsets.
+                if matches!(&el.kind, Kind::Usage(_)) && el.prefixes.contains(&c.by) {
+                    if let (Some(id), Some(set)) = (own, covered.get_mut(i)) {
+                        set.insert(id);
+                        for r in el.refs.iter().filter(|r| {
+                            matches!(r.role, RefRole::Redefinition | RefRole::Subsetting)
+                        }) {
+                            if let Some(t) = ix.feature(scope, &r.name) {
+                                set.insert(t);
+                            }
+                        }
+                    }
+                }
                 // `satisfy a, b by c`: every target but the last is a subject.
                 if matches!(&el.kind, Kind::Relationship(k) if *k == c.by) {
                     let targets: Vec<_> = el
@@ -117,10 +131,10 @@ fn name_has_form(name: &str, form: &str) -> bool {
     let Some(first) = chars.next() else {
         return true;
     };
-    let rest_ok = chars.all(|c| c.is_ascii_alphanumeric());
+    let rest_ok = chars.all(char::is_alphanumeric);
     match form {
-        "UpperCamel" => first.is_ascii_uppercase() && rest_ok,
-        "lowerCamel" => first.is_ascii_lowercase() && rest_ok,
+        "UpperCamel" => first.is_uppercase() && rest_ok,
+        "lowerCamel" => first.is_lowercase() && rest_ok,
         _ => true,
     }
 }
@@ -357,10 +371,18 @@ fn check_library_element(
                 faults.push(at(m, el, format!("metadata definition {path} is not allowed, the policy names the exceptions")));
             }
         }
+        // A definition that specializes an approved connection is approved
+        // through it: its ends narrow the approved ends.
         Kind::Definition(k)
             if policy.library.connections_approved
                 && matches!(k.as_str(), "connection" | "interface" | "allocation")
-                && policy.approved(&path).is_none() =>
+                && policy.approved(&path).is_none()
+                && !own.is_some_and(|id| {
+                    policy.approved.iter().any(|a| {
+                        ix.id_of(&split(&a.def))
+                            .is_some_and(|want| want != id && ix.specializes(id, want))
+                    })
+                }) =>
         {
             faults.push(at(
                 m,

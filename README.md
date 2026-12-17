@@ -38,6 +38,7 @@ Always:
 - Every file parses, expressions included. A value, a constraint body, a guard or a loop bound is parsed by the KerML expression grammar: every operator at its precedence, literals with units, feature chains, invocations, `->` collection operations with their bodies, conditionals, `new`, indexing and sequences.
 - Every typing, specialization and import reference names an element of the model or of the standard library. The library packages a model names are loaded from the embedded copy.
 - Every end of a connection, interface, allocation, binding, flow or succession names a feature. A path such as `car.engine.port` resolves segment by segment through owned members, the element's type, and what that type specializes.
+- Every target of a `satisfy`, `verify`, `allocate`, `perform`, `exhibit`, `include`, `first` or `then` statement names a feature. A `perform a.b;` is looked up past the member it declares.
 - Every name inside an expression names a feature in scope, a parameter or local of an enclosing body, or a standard library element. `[expressions] names = false` turns this off.
 - Two root packages never share a name.
 
@@ -70,7 +71,7 @@ The policy says what a repository allows of the SysML v2 standard. `scanml check
 
 ### `[content]`
 
-Discipline keys, each with the test in `tests/policy.rs` that proves it:
+Discipline keys, each with the test in `tests/policy.rs` that proves it. `tests/discipline.rs` holds the targeted cases of every class: each exemption, each form of import, literal, name, statement and connection end, and the append-only diff lines.
 
 | Key | Default | Meaning | Proof |
 |---|---|---|---|
@@ -127,18 +128,18 @@ What content may put in a value, a constraint, a guard or a bound.
 | `usages` | `any` | Form of a usage name. |
 | `packages` | `any` | Form of a package name. |
 
-A form is first letter case plus ASCII letters and digits. A quoted name with a space fails every form but `any`. Proof: `a_definition_name_must_be_upper_camel`.
+A form is the case of the first letter plus letters and digits, in any script: `über` is lowerCamel, `Über` is UpperCamel. A quoted name with a space or an underscore fails every form but `any`. A short name in angle brackets is not checked. An enumeration value is a usage. Proof: `a_definition_name_must_be_upper_camel`, and in `tests/discipline.rs` the cases from `an_upper_camel_usage_is_refused` to `an_enum_value_is_a_usage_and_follows_the_usage_form`.
 
 ### `[[coverage]]`
 
-Every content usage typed by `every`, or a specialization of it, must be the first target of a `by` statement somewhere in content.
+Every content usage typed by `every`, or a specialization of it, must be a subject of a `by` statement somewhere in content: every target before the `by` word, or the lone target of the short form `satisfy r;` inside the satisfying element. A statement that declares a usage, `satisfy need :>> r by t;`, covers the usage and what it redefines or subsets.
 
 | Key | Meaning |
 |---|---|
 | `every` | Qualified name of the definition. Must exist in the model. |
 | `by` | The statement keyword: `satisfy`, `verify`, `allocate`. |
 
-Proof: `an_unsatisfied_requirement_is_refused`, `an_unallocated_function_is_refused`, `a_satisfy_with_several_subjects_covers_each`, `a_coverage_definition_outside_the_model_is_refused`.
+Proof: `an_unsatisfied_requirement_is_refused`, `an_unallocated_function_is_refused`, `a_satisfy_with_several_subjects_covers_each`, `a_coverage_definition_outside_the_model_is_refused`, and in `tests/discipline.rs` the cases from `a_short_satisfy_inside_the_part_covers_the_requirement` to `a_satisfy_of_a_missing_name_is_an_unresolved_name`.
 
 ### Worked example
 
@@ -223,13 +224,13 @@ Some modeling practice needs judgment, and no syntax check stands in for it:
 
 | Layer | Claim | Evidence |
 |---|---|---|
-| Verified kernel, `verified/` | The bracket matcher returns the first index where nesting depth returns to zero, and always stops. The token cursor never passes the last token. The text position advances one character and keeps line and column consistent. | Verus proves every `ensures`: `cargo verus verify -p scanml-verified`. CI runs it. |
+| Verified kernel, `verified/` | The bracket matcher returns the first index where nesting depth returns to zero, and always stops. The token cursor never passes the last token. The text position advances one character and keeps line and column consistent. The scans that end a string, a quoted name, a comment and a digit run each equal a one-line recursive definition of what they find, and always stop. The trim of an append-only diff line returns bounds whose outside is blank and whose ends are not. | Verus proves every `ensures`: `cargo verus verify -p scanml-verified`. CI runs it. The lexer and the append-only check call these functions, not copies. |
 | Parser | No panic and no infinite loop on any input. | Clippy denies indexing, slicing, unchecked arithmetic, `unwrap`, `expect` and `panic`. A progress guard refuses a body member that consumes no token. `tests/robustness.rs` runs random bytes, token soups, mutated models and deep nesting. |
 | Expressions | Each construct builds the tree the KerML grammar gives it. | `tests/expr.rs` checks the tree of every operator, precedence level, associativity, literal, postfix form, body and error against an S-expression. |
 | Grammar | Accepts the language. | `tests/corpus.rs` parses every file of the release corpus at commit `15e8a465`: 310 `.sysml`, 94 `.kerml`. |
 | Resolver | Finds every declared element the corpus names. | `tests/corpus.rs` resolves every typing, specialization, import, connector end and expression name of the corpus: the library alone, each example folder with the library, and the training and validation sets each as one project with the library. Zero unresolved names. |
 
-The grammar itself is not proved. The verified kernel covers the scanning primitives the parser's bounds and termination rest on.
+The grammar itself is not proved. The verified kernel covers the scanning primitives the lexer's and the parser's bounds and termination rest on. The parser's recursive descent, the resolver's lookups and the policy checks are tested, not proved: their specifications are the SysML v2 grammar and the policy, which have no formal statement to prove against.
 
 ## Performance
 

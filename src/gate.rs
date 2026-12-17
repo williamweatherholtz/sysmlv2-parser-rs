@@ -8,6 +8,7 @@ use crate::ast::{Element, Kind, Model};
 use crate::parser::parse_file;
 use crate::resolve;
 use crate::stdlib;
+use scanml_verified::trim_bounds;
 use std::collections::HashMap;
 use std::path::Path;
 use std::process::Command;
@@ -254,12 +255,17 @@ pub fn check_append_only(path: &str, diff: &str) -> Vec<String> {
             continue;
         }
         if let Some(rest) = line.strip_prefix('-') {
-            if rest.trim() == "}" || rest.trim().is_empty() {
+            // A blank line or a lone closing brace may go: a new member
+            // before the brace moves it. The trim is the verified one.
+            let bytes: Vec<u8> = rest.bytes().collect();
+            let (lo, hi) = trim_bounds(&bytes);
+            let kept = bytes.get(lo..hi).unwrap_or_default();
+            if kept.is_empty() || kept == b"}" {
                 continue;
             }
             faults.push(format!(
                 "{path}: append-only, a line was removed or changed: {}",
-                rest.trim()
+                String::from_utf8_lossy(kept)
             ));
         }
     }

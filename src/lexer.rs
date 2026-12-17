@@ -4,10 +4,12 @@
 //!
 //! The character position is a `TextPos` from the verified kernel: its
 //! `advance` is proved to move the index by one and keep line and column
-//! consistent with the characters consumed.
+//! consistent with the characters consumed. The scans that end a string, a
+//! quoted name, a comment and a digit run come from the same kernel, each
+//! proved equal to its one-line definition.
 
 use crate::ast::Span;
-use scanml_verified::TextPos;
+use scanml_verified::{digits_end, pair_end, quoted_close, string_close, TextPos};
 
 /// One token.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,7 +55,7 @@ const PUNCT: &[&str] = &[
 ];
 
 struct Cursor<'a> {
-    chars: &'a [char],
+    chars: &'a Vec<char>,
     pos: TextPos,
 }
 
@@ -96,16 +98,30 @@ impl Cursor<'_> {
         s.chars().enumerate().all(|(k, c)| self.at(k) == Some(c))
     }
 
-    /// Consume up to and including `end`. `None` when the text ends first.
-    fn skip_through(&mut self, end: &str) -> Option<()> {
-        loop {
-            self.here()?;
-            if self.starts_with(end) {
-                self.advance_n(end.chars().count());
-                return Some(());
-            }
-            self.advance();
-        }
+    /// Consume up to and including the first `a` `b` pair. `None` when the
+    /// text ends first.
+    fn skip_through_pair(&mut self, a: char, b: char) -> Option<()> {
+        let e = pair_end(self.chars, self.pos.i, a, b)?;
+        self.advance_n(e.saturating_sub(self.pos.i));
+        Some(())
+    }
+
+    /// Consume the characters up to `end`, which is at or after the position.
+    fn take_to(&mut self, end: usize) -> String {
+        let s: String = self
+            .chars
+            .get(self.pos.i..end)
+            .unwrap_or_default()
+            .iter()
+            .collect();
+        self.advance_n(end.saturating_sub(self.pos.i));
+        s
+    }
+
+    /// Consume a run of ASCII digits.
+    fn take_digits(&mut self) -> String {
+        let e = digits_end(self.chars, self.pos.i);
+        self.take_to(e)
     }
 
     fn take_while(&mut self, f: impl Fn(char) -> bool) -> String {
@@ -141,7 +157,7 @@ pub fn lex(src: &str) -> Result<Vec<Token>, LexError> {
         // `//* ... */` is a multiline note, dropped like a line note.
         if cur.starts_with("//*") {
             cur.advance_n(3);
-            if cur.skip_through("*/").is_none() {
+            if cur.skip_through_pair('*', '/').is_none() {
                 return Err(LexError {
                     span,
                     message: "multiline note is not closed".into(),
@@ -158,7 +174,7 @@ pub fn lex(src: &str) -> Result<Vec<Token>, LexError> {
         if cur.starts_with("/*") {
             let start = cur.pos.i;
             cur.advance_n(2);
-            if cur.skip_through("*/").is_none() {
+            if cur.skip_through_pair('*', '/').is_none() {
                 return Err(LexError {
                     span,
                     message: "block comment is not closed".into(),
@@ -178,28 +194,14 @@ pub fn lex(src: &str) -> Result<Vec<Token>, LexError> {
 
         if c == '"' {
             cur.advance();
-            let mut s = String::new();
-            loop {
-                let Some(d) = cur.here() else {
-                    return Err(LexError {
-                        span,
-                        message: "string is not closed".into(),
-                    });
-                };
-                if d == '\\' {
-                    if let Some(e) = cur.at(1) {
-                        s.push(d);
-                        s.push(e);
-                        cur.advance_n(2);
-                        continue;
-                    }
-                }
-                cur.advance();
-                if d == '"' {
-                    break;
-                }
-                s.push(d);
-            }
+            let Some(e) = string_close(&chars, cur.pos.i) else {
+                return Err(LexError {
+                    span,
+                    message: "string is not closed".into(),
+                });
+            };
+            let s = cur.take_to(e);
+            cur.advance();
             out.push(Token {
                 tok: Tok::Str(s),
                 span,
@@ -209,26 +211,14 @@ pub fn lex(src: &str) -> Result<Vec<Token>, LexError> {
 
         if c == '\'' {
             cur.advance();
-            let mut s = String::new();
-            loop {
-                let Some(d) = cur.here() else {
-                    return Err(LexError {
-                        span,
-                        message: "quoted name is not closed".into(),
-                    });
-                };
-                if d == '\n' {
-                    return Err(LexError {
-                        span,
-                        message: "quoted name is not closed".into(),
-                    });
-                }
-                cur.advance();
-                if d == '\'' {
-                    break;
-                }
-                s.push(d);
-            }
+            let Some(e) = quoted_close(&chars, cur.pos.i) else {
+                return Err(LexError {
+                    span,
+                    message: "quoted name is not closed".into(),
+                });
+            };
+            let s = cur.take_to(e);
+            cur.advance();
             out.push(Token {
                 tok: Tok::Quoted(s),
                 span,
@@ -246,12 +236,12 @@ pub fn lex(src: &str) -> Result<Vec<Token>, LexError> {
         }
 
         if c.is_ascii_digit() {
-            let mut s = cur.take_while(|c| c.is_ascii_digit());
+            let mut s = cur.take_digits();
             // A decimal fraction, but not the `..` range operator.
             if cur.here() == Some('.') && cur.at(1).is_some_and(|d| d.is_ascii_digit()) {
                 cur.advance();
                 s.push('.');
-                s.push_str(&cur.take_while(|c| c.is_ascii_digit()));
+                s.push_str(&cur.take_digits());
             }
             // An exponent: `1e5`, `2.5E-3`.
             if matches!(cur.here(), Some('e' | 'E')) {
@@ -268,7 +258,7 @@ pub fn lex(src: &str) -> Result<Vec<Token>, LexError> {
                         }
                         cur.advance();
                     }
-                    s.push_str(&cur.take_while(|c| c.is_ascii_digit()));
+                    s.push_str(&cur.take_digits());
                 }
             }
             out.push(Token {

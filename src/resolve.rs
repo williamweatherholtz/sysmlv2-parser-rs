@@ -323,6 +323,21 @@ impl Resolver {
         self.feature(from, name).is_some() || self.standard_not_loaded(name)
     }
 
+    /// As `feature_resolves`, never through the scope `exclude`. A
+    /// `perform nope;` is itself a member named `nope`: the target is looked
+    /// up past it.
+    pub fn feature_resolves_excluding(
+        &self,
+        from: Option<usize>,
+        name: &QName,
+        exclude: usize,
+    ) -> bool {
+        let Some(from) = from else {
+            return self.feature_resolves(None, name);
+        };
+        self.resolve_excluding(from, name, exclude).is_some() || self.standard_not_loaded(name)
+    }
+
     /// Whether `def` is `target` or specializes it, directly or through a chain.
     pub fn specializes(&self, def: usize, target: usize) -> bool {
         self.specializes_depth(def, target, 0)
@@ -673,8 +688,27 @@ pub fn check_names(models: &[Model], report: usize, expressions: bool) -> Vec<Un
                     | "flow"
                     | "succession"
                     | "succession flow"
+                    | "perform"
+                    | "exhibit"
+                    | "include"
             ),
-            Kind::Relationship(k) => matches!(k.as_str(), "connect" | "bind" | "allocate" | "flow"),
+            // A statement whose targets are features: the connectors, and
+            // the statements that satisfy, verify, allocate, perform,
+            // exhibit, include or order a feature.
+            Kind::Relationship(k) => matches!(
+                k.as_str(),
+                "connect"
+                    | "bind"
+                    | "allocate"
+                    | "flow"
+                    | "satisfy"
+                    | "verify"
+                    | "perform"
+                    | "exhibit"
+                    | "include"
+                    | "first"
+                    | "then"
+            ),
             _ => false,
         };
         for r in &el.refs {
@@ -684,10 +718,21 @@ pub fn check_names(models: &[Model], report: usize, expressions: bool) -> Vec<Un
                 }
                 // A connector end is a feature path, looked up from the connector's
                 // own scope first, then from the enclosing scope.
-                RefRole::Target if connector => {
-                    ix.feature_resolves(own.or(scope), &r.name)
-                        || ix.feature_resolves(scope, &r.name)
-                }
+                RefRole::Target if connector => match (&el.kind, own) {
+                    // The statement is a member named after its target.
+                    (Kind::Relationship(k), Some(id))
+                        if matches!(
+                            k.as_str(),
+                            "perform" | "exhibit" | "include" | "do" | "entry" | "exit"
+                        ) =>
+                    {
+                        ix.feature_resolves_excluding(scope, &r.name, id)
+                    }
+                    _ => {
+                        ix.feature_resolves(own.or(scope), &r.name)
+                            || ix.feature_resolves(scope, &r.name)
+                    }
+                },
                 _ => true,
             };
             if !ok {
@@ -1006,8 +1051,10 @@ pub fn implicit_bases(kind: &Kind, shorthand: Option<&str>) -> Vec<&'static str>
             "VerificationCases::verificationCases",
             "VerificationCases::VerificationCase",
         ],
-        ("use", true) => vec!["UseCases::UseCase"],
-        ("use" | "include", false) => vec!["UseCases::useCases", "UseCases::UseCase"],
+        ("use" | "use case", true) => vec!["UseCases::UseCase"],
+        ("use" | "use case" | "include", false) => {
+            vec!["UseCases::useCases", "UseCases::UseCase"]
+        }
         ("connection", true) => vec!["Connections::Connection", "Connections::BinaryConnection"],
         ("connection" | "connect", false) => vec![
             "Connections::connections",

@@ -3,7 +3,8 @@
 //! the proof. Plain `cargo build` compiles the same code with the proofs
 //! erased.
 //!
-//! Two primitives carry the parser's termination and bounds arguments:
+//! The primitives carry the lexer's and the parser's termination and bounds
+//! arguments:
 //!
 //! - `Cursor`: a position in a token list that never passes the last token,
 //!   so every peek is in bounds and every bump makes progress or stays at
@@ -11,6 +12,13 @@
 //! - `matching_close`: the index of the bracket that closes the one at
 //!   `start`, the first position where the nesting depth returns to zero.
 //!   The scan stops, and its answer is exactly that position.
+//! - `TextPos`: a character position whose line and column follow the
+//!   characters consumed.
+//! - `string_close`, `quoted_close`, `pair_end`, `digits_end`: the scans
+//!   that end a string, a quoted name, a comment and a digit run. Each is
+//!   proved equal to a one-line recursive definition of what it finds.
+//! - `trim_bounds`: the bounds of a byte line without its blank ends, for
+//!   the append-only check.
 
 use vstd::prelude::*;
 
@@ -219,6 +227,215 @@ impl TextPos {
             self.col = self.col + 1;
         }
     }
+}
+
+/// The index of the `"` that closes a string whose body starts at `i`. A
+/// `\\` and the character after it are skipped. `None` when the text ends
+/// first.
+pub open spec fn string_close_spec(cs: Seq<char>, i: nat) -> Option<nat>
+    decreases cs.len() - i,
+{
+    if i >= cs.len() {
+        None
+    } else if cs[i as int] == '\\' && i + 1 < cs.len() {
+        string_close_spec(cs, i + 2)
+    } else if cs[i as int] == '"' {
+        Some(i)
+    } else {
+        string_close_spec(cs, i + 1)
+    }
+}
+
+/// The scan that `string_close_spec` defines.
+pub fn string_close(cs: &Vec<char>, start: usize) -> (r: Option<usize>)
+    ensures
+        match r {
+            Some(e) => string_close_spec(cs@, start as nat) == Some(e as nat),
+            None => string_close_spec(cs@, start as nat).is_none(),
+        },
+{
+    let mut i: usize = start;
+    while i < cs.len()
+        invariant
+            start <= i,
+            string_close_spec(cs@, start as nat) == string_close_spec(cs@, i as nat),
+        decreases cs.len() - i,
+    {
+        let c = cs[i];
+        if c == '\\' && i + 1 < cs.len() {
+            i = i + 2;
+        } else if c == '"' {
+            return Some(i);
+        } else {
+            i = i + 1;
+        }
+    }
+    None
+}
+
+/// The index of the `'` that closes a quoted name whose body starts at `i`.
+/// `None` when a line break or the end of the text comes first.
+pub open spec fn quoted_close_spec(cs: Seq<char>, i: nat) -> Option<nat>
+    decreases cs.len() - i,
+{
+    if i >= cs.len() {
+        None
+    } else if cs[i as int] == '\'' {
+        Some(i)
+    } else if cs[i as int] == '\n' {
+        None
+    } else {
+        quoted_close_spec(cs, i + 1)
+    }
+}
+
+/// The scan that `quoted_close_spec` defines.
+pub fn quoted_close(cs: &Vec<char>, start: usize) -> (r: Option<usize>)
+    ensures
+        match r {
+            Some(e) => quoted_close_spec(cs@, start as nat) == Some(e as nat),
+            None => quoted_close_spec(cs@, start as nat).is_none(),
+        },
+{
+    let mut i: usize = start;
+    while i < cs.len()
+        invariant
+            start <= i,
+            quoted_close_spec(cs@, start as nat) == quoted_close_spec(cs@, i as nat),
+        decreases cs.len() - i,
+    {
+        let c = cs[i];
+        if c == '\'' {
+            return Some(i);
+        } else if c == '\n' {
+            return None;
+        } else {
+            i = i + 1;
+        }
+    }
+    None
+}
+
+/// The index after the first `a` `b` pair at or after `i`. `None` when
+/// there is none.
+pub open spec fn pair_end_spec(cs: Seq<char>, i: nat, a: char, b: char) -> Option<nat>
+    decreases cs.len() - i,
+{
+    if i + 1 >= cs.len() {
+        None
+    } else if cs[i as int] == a && cs[i as int + 1] == b {
+        Some(i + 2)
+    } else {
+        pair_end_spec(cs, i + 1, a, b)
+    }
+}
+
+/// The scan that `pair_end_spec` defines.
+pub fn pair_end(cs: &Vec<char>, start: usize, a: char, b: char) -> (r: Option<usize>)
+    requires start <= cs.len(),
+    ensures
+        match r {
+            Some(e) => pair_end_spec(cs@, start as nat, a, b) == Some(e as nat),
+            None => pair_end_spec(cs@, start as nat, a, b).is_none(),
+        },
+{
+    let mut i: usize = start;
+    while i < cs.len() && i + 1 < cs.len()
+        invariant
+            start <= i <= cs.len(),
+            pair_end_spec(cs@, start as nat, a, b) == pair_end_spec(cs@, i as nat, a, b),
+        decreases cs.len() - i,
+    {
+        if cs[i] == a && cs[i + 1] == b {
+            return Some(i + 2);
+        }
+        i = i + 1;
+    }
+    None
+}
+
+/// An ASCII digit.
+pub open spec fn is_digit(c: char) -> bool {
+    c == '0' || c == '1' || c == '2' || c == '3' || c == '4' || c == '5' || c == '6' || c == '7'
+        || c == '8' || c == '9'
+}
+
+fn digit(c: char) -> (b: bool)
+    ensures b == is_digit(c),
+{
+    c == '0' || c == '1' || c == '2' || c == '3' || c == '4' || c == '5' || c == '6' || c == '7'
+        || c == '8' || c == '9'
+}
+
+/// The end of the digit run that starts at `start`: every character in
+/// `[start, e)` is a digit, and the one at `e` is not, or `e` is the end.
+pub fn digits_end(cs: &Vec<char>, start: usize) -> (e: usize)
+    requires start <= cs.len(),
+    ensures
+        start <= e <= cs.len(),
+        forall|j: int| start <= j < e ==> is_digit(cs@[j]),
+        e < cs.len() ==> !is_digit(cs@[e as int]),
+{
+    let mut i: usize = start;
+    while i < cs.len()
+        invariant
+            start <= i <= cs.len(),
+            forall|j: int| start <= j < i ==> is_digit(cs@[j]),
+        decreases cs.len() - i,
+    {
+        if !digit(cs[i]) {
+            return i;
+        }
+        i = i + 1;
+    }
+    i
+}
+
+/// An ASCII blank: space, tab, line feed, vertical tab, form feed or
+/// carriage return.
+pub open spec fn is_blank(b: u8) -> bool {
+    b == 32 || b == 9 || b == 10 || b == 11 || b == 12 || b == 13
+}
+
+fn blank(b: u8) -> (r: bool)
+    ensures r == is_blank(b),
+{
+    b == 32 || b == 9 || b == 10 || b == 11 || b == 12 || b == 13
+}
+
+/// The bounds `[lo, hi)` of a byte line without its blank ends. Empty when
+/// the line is blank. Otherwise the bytes at `lo` and `hi - 1` are not
+/// blank, and every byte outside is.
+pub fn trim_bounds(s: &Vec<u8>) -> (r: (usize, usize))
+    ensures
+        r.0 <= r.1 <= s.len(),
+        forall|j: int| 0 <= j < r.0 ==> is_blank(s@[j]),
+        forall|j: int| r.1 <= j < s.len() ==> is_blank(s@[j]),
+        r.0 < r.1 ==> !is_blank(s@[r.0 as int]) && !is_blank(s@[r.1 as int - 1]),
+{
+    let mut lo: usize = 0;
+    while lo < s.len() && blank(s[lo])
+        invariant
+            lo <= s.len(),
+            forall|j: int| 0 <= j < lo ==> is_blank(s@[j]),
+        decreases s.len() - lo,
+    {
+        lo = lo + 1;
+    }
+    if lo == s.len() {
+        return (lo, lo);
+    }
+    let mut hi: usize = s.len();
+    while hi > lo + 1 && blank(s[hi - 1])
+        invariant
+            lo < hi <= s.len(),
+            !is_blank(s@[lo as int]),
+            forall|j: int| hi <= j < s.len() ==> is_blank(s@[j]),
+        decreases hi,
+    {
+        hi = hi - 1;
+    }
+    (lo, hi)
 }
 
 } // verus!

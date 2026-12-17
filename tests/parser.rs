@@ -140,3 +140,107 @@ fn a_broken_feature_chain_is_reported() {
         "{faults:?}"
     );
 }
+
+fn root_member(src: &str, name: &str) -> scanml::ast::Element {
+    let m = parse_file("t.sysml", src).expect("parses");
+    m.roots[0]
+        .members
+        .iter()
+        .find(|e| e.name.as_deref() == Some(name))
+        .cloned()
+        .unwrap_or_else(|| panic!("no member {name}"))
+}
+
+#[test]
+fn then_before_a_modifier_word_declares_a_usage() {
+    let o = root_member(
+        "package P { occurrence def O { then timeslice t2 { } } }",
+        "O",
+    );
+    let t2 = &o.members[0];
+    assert!(matches!(t2.kind, Kind::Usage(_)), "{:?}", t2.kind);
+    assert_eq!(t2.name.as_deref(), Some("t2"));
+    assert!(t2.refs.is_empty(), "{:?}", t2.refs);
+}
+
+#[test]
+fn verify_before_a_redefinition_declares_a_usage() {
+    let o = root_member(
+        "package P { requirement r; verification def V { objective o { verify vmr :>> r; } } }",
+        "V",
+    );
+    let obj = &o.members[0];
+    let vmr = &obj.members[0];
+    assert_eq!(vmr.name.as_deref(), Some("vmr"));
+    assert_eq!(vmr.prefixes[0], "verify");
+    assert!(matches!(vmr.kind, Kind::Usage(_)));
+}
+
+#[test]
+fn a_message_payload_is_a_member_and_its_value_an_expression() {
+    let o = root_member(
+        "package P { occurrence def O { message m of fuel : Fuel = other.fuel from a to b; } }",
+        "O",
+    );
+    let m = &o.members[0];
+    assert_eq!(m.members[0].name.as_deref(), Some("fuel"));
+    assert!(m.value.is_some());
+    let targets: Vec<_> = m
+        .refs
+        .iter()
+        .filter(|r| r.role == scanml::ast::RefRole::Target)
+        .map(|r| r.name.text())
+        .collect();
+    assert_eq!(targets, ["a", "b"]);
+}
+
+#[test]
+fn then_before_an_action_word_nests_the_step() {
+    let o = root_member(
+        "package P { action def A { then accept sig after 10[SI::s]; } }",
+        "A",
+    );
+    let then = &o.members[0];
+    assert_eq!(then.kind, Kind::Relationship("then".into()));
+    assert_eq!(then.members[0].kind, Kind::Relationship("accept".into()));
+    assert!(then.refs.is_empty());
+}
+
+#[test]
+fn a_use_case_inherits_start_and_done() {
+    let faults = gate::run(
+        &[Source {
+            path: "m.sysml".into(),
+            text: "package P { use case def U { first start; then done; } }".into(),
+        }],
+        &gate::Policy::parse("").unwrap(),
+        &[],
+    );
+    assert_eq!(faults, [] as [String; 0]);
+}
+
+#[test]
+fn a_statement_target_that_does_not_exist_is_reported() {
+    for stmt in [
+        "satisfy nope by t",
+        "verify nope",
+        "perform nope",
+        "exhibit nope",
+        "include nope",
+        "first nope",
+        "then nope",
+    ] {
+        let faults = gate::run(
+            &[Source {
+                path: "m.sysml".into(),
+                text: format!("package P {{ part t; action a {{ {stmt}; }} }}"),
+            }],
+            &gate::Policy::parse("").unwrap(),
+            &[],
+        );
+        assert!(
+            faults.iter().any(|f| f.contains("unresolved name nope")),
+            "{stmt}: {faults:?}"
+        );
+    }
+}

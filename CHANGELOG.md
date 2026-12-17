@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- `tests/discipline.rs`: a targeted test for every class of behavior the discipline rules enforce, 81 cases: homes, typing and its exemptions, library types, owned usages, library imports, requirement constraints, units, naming, coverage, approved connections, metadata, statements, append-only diff lines.
+- Statement targets resolve: `satisfy`, `verify`, `allocate`, `perform`, `exhibit`, `include`, `first`, `then`. A `perform a.b;` is looked up past the member it declares.
+- A `use case def` inherits `start` and `done`. A `verify x :>> r;` and a `then timeslice t { }` declare a usage. A message payload `of fuel : Fuel` is a member, so `m.fuel` resolves. A `then accept ...;` nests the step.
+- A library connection definition that specializes an approved connection is approved through it.
+- A coverage statement that declares a usage covers it and what it redefines or subsets.
+- Naming forms accept letters of any script.
+- Verified kernel: `string_close`, `quoted_close`, `pair_end`, `digits_end` and `trim_bounds`, each proved against its definition. The lexer and the append-only check call them.
+
 - Discipline rules in the policy, each with a proving test: `[content]` `typed`, `typed_by_library`, `types`, `references`, `imports_from_library`, `requirement_constraint`; `[expressions] literals_need_units`; `[naming]`; `[[coverage]]`.
 - README section on what the gate cannot enforce.
 
