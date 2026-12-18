@@ -2,11 +2,13 @@
 //!
 //! `parse_file` turns one file into a tree of elements. `resolve::check`
 //! resolves names across files. `gate::run` runs every check a pre-commit
-//! hook needs, under a `policy::Policy`.
+//! hook needs, under a `policy::Policy`. `explain::explain` gives the long
+//! form of a diagnostic code.
 
 pub mod ast;
 pub mod checks;
 pub mod diag;
+pub mod explain;
 pub mod expr;
 pub mod gate;
 pub mod lexer;
