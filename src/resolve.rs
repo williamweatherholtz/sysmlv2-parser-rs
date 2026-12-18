@@ -38,6 +38,14 @@ struct Miss {
     name: QName,
     /// What the reference is.
     role: MissRole,
+    /// For an import: `*`, `**` or empty, as written.
+    import_scope: String,
+    /// The scope the poison walk starts from. A header reference, such as
+    /// a typing, is looked up from the owner of the element, so a fault in
+    /// the element's own header never hides itself. A connector end or an
+    /// expression name starts at the element, whose inherited members it
+    /// may name.
+    walk: Option<usize>,
 }
 
 enum MissRole {
@@ -81,6 +89,11 @@ struct Scope {
     /// A `variant` usage: a choice of a variation, named like an
     /// enumeration value.
     is_variant: bool,
+    /// The parser could not finish this element, or one that owns it.
+    /// What it holds is unknown, so nothing under it is reported.
+    poisoned: bool,
+    /// Names a skipped token run under this scope may have declared.
+    lost: HashSet<String>,
 }
 
 /// The symbol table of a set of models.
@@ -139,6 +152,8 @@ impl Resolver {
                 ends: Vec::new(),
                 base_type: None,
                 is_variant: false,
+                poisoned: false,
+                lost: HashSet::new(),
             });
             ix.file_scopes.insert(file);
             for r in &m.roots {
@@ -196,6 +211,8 @@ impl Resolver {
                 ends: Vec::new(),
                 base_type: None,
                 is_variant: false,
+                poisoned: self.scopes.get(owner).is_some_and(|s| s.poisoned),
+                lost: HashSet::new(),
             });
             if let Some(s) = self.scopes.get_mut(owner) {
                 s.members.insert(name, sid);
@@ -237,6 +254,11 @@ impl Resolver {
     /// Add a root element or a member: an import or alias joins the parent's
     /// import list, anything else gets a scope.
     fn add_member(&mut self, m: &Element, parent: usize, path: &[String]) {
+        if !m.lost.is_empty() {
+            if let Some(s) = self.scopes.get_mut(parent) {
+                s.lost.extend(m.lost.iter().cloned());
+            }
+        }
         let public = m.visibility.as_deref() != Some("private")
             && m.visibility.as_deref() != Some("protected");
         if m.kind == Kind::Import {
@@ -468,6 +490,11 @@ impl Resolver {
             ends,
             base_type: None,
             is_variant: el.prefixes.iter().any(|p| p == "variant"),
+            poisoned: el.poisoned.is_some()
+                || parent
+                    .and_then(|p| self.scopes.get(p))
+                    .is_some_and(|ps| ps.poisoned),
+            lost: HashSet::new(),
         });
         self.ids.insert(std::ptr::from_ref(el) as usize, id);
         if let Some(name) = name {
@@ -659,10 +686,20 @@ impl Resolver {
         crossed && !self.is_enum_value(id) && !self.is_variant(id) && !self.is_definition(id)
     }
 
-    /// Whether a scope, or a base of it at any depth, has a typing or
-    /// specialization that resolves to nothing. A redefinition under such
-    /// a scope is not reported: the broken base is the root cause.
-    pub fn base_chain_broken(&self, id: usize) -> bool {
+    /// Whether the parser could not finish the element of a scope, or an
+    /// element that owns it.
+    #[must_use]
+    pub fn syntax_poisoned(&self, id: usize) -> bool {
+        self.scopes.get(id).is_some_and(|s| s.poisoned)
+    }
+
+    /// Whether the meaning of a scope is unknown because of an earlier
+    /// fault: the parser could not finish it or an owner, or it, or a base
+    /// of it at any depth, has a typing or specialization that resolves to
+    /// nothing or is itself unfinished. A fault that depends on such a
+    /// scope is not reported: the earlier fault is the root cause.
+    #[must_use]
+    pub fn poisoned(&self, id: usize) -> bool {
         let mut seen = HashSet::new();
         let mut stack = vec![id];
         while let Some(x) = stack.pop() {
@@ -672,6 +709,9 @@ impl Resolver {
             let Some(s) = self.scopes.get(x) else {
                 continue;
             };
+            if s.poisoned {
+                return true;
+            }
             let from = s.parent.or(Some(x));
             if s.typings
                 .iter()
@@ -681,6 +721,21 @@ impl Resolver {
                 return true;
             }
             stack.extend(self.base_scopes(x));
+        }
+        false
+    }
+
+    /// Whether a plain name looked up from a scope may be one an earlier
+    /// fault took away: a scope on the way out is poisoned, so the name may
+    /// be inherited from an unknown type, or a skipped token run in one of
+    /// them may have declared it.
+    fn name_lost_from(&self, from: Option<usize>, name: &str) -> bool {
+        let mut s = from;
+        while let Some(id) = s {
+            if self.poisoned(id) || self.scopes.get(id).is_some_and(|x| x.lost.contains(name)) {
+                return true;
+            }
+            s = self.parent_of(id);
         }
         false
     }
@@ -1268,9 +1323,6 @@ pub fn check_names_with(
     let ix = Resolver::build(models);
     let mut out = Vec::new();
     let mut misses: Vec<Miss> = Vec::new();
-    // Scopes whose own typing or specialization failed, so their
-    // redefinitions are follow-on faults.
-    let failed_typing: RefCell<HashSet<usize>> = RefCell::new(HashSet::new());
     let reported = models.get(..report).unwrap_or(models);
     for m in reported {
         for r in &m.roots {
@@ -1287,6 +1339,11 @@ pub fn check_names_with(
         }
     }
     visit(&ix, reported, &mut |m, el, scope, own| {
+        // Inside an element the parser could not finish, every reference
+        // is a follow-on of the syntax fault.
+        if el.poisoned.is_some() || scope.is_some_and(|s| ix.syntax_poisoned(s)) {
+            return;
+        }
         let from = scope.or(own);
         let connector = match &el.kind {
             Kind::Usage(k) => matches!(
@@ -1325,29 +1382,23 @@ pub fn check_names_with(
         let expose = matches!(&el.kind, Kind::Relationship(k) if k == "expose");
         for r in &el.refs {
             let mut role = MissRole::Name;
+            let walk = match r.role {
+                RefRole::Target => own.or(scope),
+                _ => scope,
+            };
             let ok = match r.role {
                 RefRole::Import => {
                     role = MissRole::Import;
                     ix.resolves(from, &r.name)
                 }
-                RefRole::Typing | RefRole::Specialization => {
-                    let ok = ix.resolves(from, &r.name);
-                    if !ok {
-                        if let Some(id) = own {
-                            failed_typing.borrow_mut().insert(id);
-                        }
-                    }
-                    ok
-                }
+                RefRole::Typing | RefRole::Specialization => ix.resolves(from, &r.name),
                 // A redefinition or subsetting names an inherited feature.
-                // When the owner's own typing failed, every redefinition
-                // under it fails with it: that is the typing's fault, so it
-                // is not reported again.
+                // When the owner is poisoned, its typing or a base failed,
+                // every redefinition under it fails with it: that is the
+                // earlier fault, so it is not reported again.
                 RefRole::Redefinition | RefRole::Subsetting if redefinitions => {
-                    let owner_failed = scope.is_some_and(|sc| {
-                        failed_typing.borrow().contains(&sc) || ix.base_chain_broken(sc)
-                    });
-                    owner_failed || ix.redefinition_resolves(scope, own, el.name.is_none(), &r.name)
+                    scope.is_some_and(|sc| ix.poisoned(sc))
+                        || ix.redefinition_resolves(scope, own, el.name.is_none(), &r.name)
                 }
                 // `expose P::*` names a namespace or a member.
                 RefRole::Target if expose => ix.resolves(from, &r.name),
@@ -1396,6 +1447,8 @@ pub fn check_names_with(
                     path: m.path.clone(),
                     name: r.name.clone(),
                     role,
+                    import_scope: el.import_scope.clone(),
+                    walk,
                 });
             }
         }
@@ -1413,6 +1466,8 @@ pub fn check_names_with(
                         path: m.path.clone(),
                         name: q,
                         role: MissRole::Name,
+                        import_scope: String::new(),
+                        walk: scope,
                     });
                 }
             }
@@ -1433,8 +1488,92 @@ pub fn check_names_with(
             ex.expr(v);
         }
     });
-    out.extend(explain(&ix, &misses));
+    let broken: Vec<&Miss> = misses
+        .iter()
+        .filter(|m| matches!(m.role, MissRole::Import))
+        .collect();
+    let kept: Vec<&Miss> = misses
+        .iter()
+        .filter(|m| !follow_on(&ix, m, &broken))
+        .collect();
+    out.extend(explain(&ix, &kept));
     out
+}
+
+/// Whether a miss depends on a poisoned node, so an earlier fault is its
+/// cause and it is not reported. The longest prefix that resolves is
+/// poisoned: `a.sub` where the type of `a` is unknown, `A::E` where `A`
+/// did not close. Or the first segment is a plain name that a skipped run
+/// declared, that may be inherited from an unknown type, or that a failed
+/// import in scope would have supplied.
+fn follow_on(ix: &Resolver, m: &Miss, broken: &[&Miss]) -> bool {
+    if !matches!(m.role, MissRole::Name) {
+        return false;
+    }
+    if let Some(id) = longest_prefix_id(ix, m) {
+        return ix.poisoned(id);
+    }
+    let Some(first) = m.name.parts.first() else {
+        return false;
+    };
+    ix.name_lost_from(m.walk, first) || broken_import_supplies(ix, broken, m, first)
+}
+
+/// The scope of the longest prefix of a name that resolves, when a
+/// prefix shorter than the whole name resolves.
+fn longest_prefix_id(ix: &Resolver, m: &Miss) -> Option<usize> {
+    let parts = &m.name.parts;
+    let chain = &m.name.chain;
+    let mut k = parts.len().saturating_sub(1);
+    while k >= 1 {
+        let q = QName {
+            parts: parts.get(..k).unwrap_or_default().to_vec(),
+            chain: Vec::new(),
+            span: m.name.span,
+        };
+        if let Some(id) = m.from.iter().find_map(|f| ix.resolve(*f, &q)) {
+            return Some(id);
+        }
+        k = k.saturating_sub(1);
+    }
+    if chain.is_empty() {
+        return None;
+    }
+    let mut c = chain.len().saturating_sub(1);
+    loop {
+        let q = QName {
+            parts: parts.clone(),
+            chain: chain.get(..c).unwrap_or_default().to_vec(),
+            span: m.name.span,
+        };
+        if let Some(id) = m.from.iter().find_map(|f| ix.feature(*f, &q)) {
+            return Some(id);
+        }
+        if c == 0 {
+            return None;
+        }
+        c = c.saturating_sub(1);
+    }
+}
+
+/// Whether a failed import in the scope of a miss, or in a scope that owns
+/// it, would have supplied the name: a wildcard import supplies any name,
+/// a plain import supplies its last segment. The namespace the import
+/// itself names is not supplied by it: a reference under that namespace
+/// is a note on the import fault, see `namespace_faults`.
+fn broken_import_supplies(ix: &Resolver, broken: &[&Miss], m: &Miss, name: &str) -> bool {
+    let mut s = m.from.first().copied().flatten();
+    while let Some(id) = s {
+        if broken.iter().any(|b| {
+            b.from.get(1).copied().flatten() == Some(id)
+                && b.name.parts.first().is_none_or(|f| f != name)
+                && (!b.import_scope.is_empty() || b.name.last() == name)
+        }) {
+            return true;
+        }
+        s = ix.parent_of(id);
+    }
+    false
 }
 
 /// Sort the misses by root cause. An import that names nothing is reported
@@ -1442,11 +1581,12 @@ pub fn check_names_with(
 /// under it as a note. A name whose prefix resolves names the member that
 /// is missing. A plain name that nothing declares points at a failed import
 /// in its scope, when there is one.
-fn explain(ix: &Resolver, misses: &[Miss]) -> Vec<Diagnostic> {
+fn explain(ix: &Resolver, misses: &[&Miss]) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     let broken: Vec<&Miss> = misses
         .iter()
         .filter(|m| matches!(m.role, MissRole::Import))
+        .copied()
         .collect();
     for b in &broken {
         out.push(Diagnostic::at(
@@ -1458,7 +1598,7 @@ fn explain(ix: &Resolver, misses: &[Miss]) -> Vec<Diagnostic> {
     }
     let mut namespaces: Vec<(String, Vec<&Miss>)> = Vec::new();
     let mut rest: Vec<Diagnostic> = Vec::new();
-    for m in misses {
+    for &m in misses {
         match m.role {
             MissRole::Import => {}
             MissRole::Inaccessible => rest.push(Diagnostic::at(
@@ -1516,9 +1656,44 @@ fn explain(ix: &Resolver, misses: &[Miss]) -> Vec<Diagnostic> {
             },
         }
     }
+    namespace_faults(&broken, namespaces, &mut out);
+    out.extend(rest);
+    out
+}
+
+/// One fault per namespace no file defines, with the count and the first
+/// places. A namespace whose import already failed is a note on that
+/// fault instead: one cause, one diagnostic.
+fn namespace_faults(
+    broken: &[&Miss],
+    namespaces: Vec<(String, Vec<&Miss>)>,
+    out: &mut Vec<Diagnostic>,
+) {
     for (ns, items) in namespaces {
         let Some(first) = items.first() else { continue };
         let n = items.len();
+        // The import of that namespace already failed: the references
+        // under it fail with it, one cause, so they are a note on it.
+        if let Some(b) = broken
+            .iter()
+            .find(|b| b.name.parts.first().is_some_and(|f| *f == ns))
+        {
+            if let Some(d) = out
+                .iter_mut()
+                .find(|d| d.code == Code::UnresolvedImport && d.span == Some(b.name.span))
+            {
+                d.notes.push(crate::diag::Note {
+                    path: first.path.clone(),
+                    span: Some(first.name.span),
+                    text: format!(
+                        "{n} reference{} under {ns} fail{} with it, the first is here",
+                        if n == 1 { "" } else { "s" },
+                        if n == 1 { "s" } else { "" }
+                    ),
+                });
+            }
+            continue;
+        }
         let mut d = Diagnostic::at(
             Code::UnknownNamespace,
             first.path.clone(),
@@ -1553,8 +1728,6 @@ fn explain(ix: &Resolver, misses: &[Miss]) -> Vec<Diagnostic> {
         }
         out.push(d);
     }
-    out.extend(rest);
-    out
 }
 
 /// The longest prefix of a name that resolves, and the segment after it.
@@ -1655,6 +1828,8 @@ impl ExprCheck<'_> {
                 path: self.path.to_string(),
                 name: q.clone(),
                 role: MissRole::Inaccessible,
+                import_scope: String::new(),
+                walk: self.from.first().copied().flatten(),
             });
             return;
         }
@@ -1664,6 +1839,8 @@ impl ExprCheck<'_> {
                 path: self.path.to_string(),
                 name: q.clone(),
                 role: MissRole::Name,
+                import_scope: String::new(),
+                walk: self.from.first().copied().flatten(),
             });
         }
     }

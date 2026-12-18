@@ -247,8 +247,7 @@ ch1/Greenhouse.sysml:126:41: [N001] namespace DS_Views is not defined in any fil
   note: ch1/Model.sysml:3:37: also here: DS_Views::SymbolicViews::gv
   note: and 130 more
 imp.sysml:2:18: [N004] import names nothing: Nowhere
-imp.sysml:3:12: [N003] unresolved name Widget
-  note: imp.sysml:2:18: maybe from this import, which names nothing: Nowhere
+  note: imp.sysml:3:12: 3 references under Nowhere fail with it, the first is here
 brace.sysml:5:1: [S007] expected "}", found end of file
   note: brace.sysml:1:11: the "{" opens here
 ```
@@ -256,6 +255,8 @@ brace.sysml:5:1: [S007] expected "}", found end of file
 A missing `;` is reported right after the token it belongs to, not at the next member. An unclosed `{`, `(` or `[` notes its open.
 
 Under `[report] stop = "never"`, the default, the parser recovers from a syntax fault at the next member: it skips to the `;` that ends the member or to the `}` that closes its owner, and a bracketed group is skipped whole. A fault that leaves the member readable is reported and the member still counts: a bare `import`, a keyword as a name, a `succession` without `first`. So the names such a member brings are not follow-on faults. A lexer fault ends the file. Every stage then runs on what parsed, and one run reports the syntax, name and policy faults together. The summary line counts by code: `80 fault(s): 8 N005, 72 N003 in 16 files, after 42 syntax fault(s)`. Proof: `a_recovering_parse_reports_every_fault_and_keeps_the_rest`, `recovery_skips_a_whole_body_and_a_bracketed_group`, `recovery_across_a_stray_closing_brace_at_the_top_level`, `a_recovering_parse_keeps_a_bare_import_a_keyword_name_and_a_bare_succession`, `a_lexer_fault_ends_the_file`. The corpus test parses every file in both modes and demands the same result.
+
+One cause, one diagnostic. A node whose meaning an earlier fault took away is poisoned, and no later stage reports a fault that depends on it. The parser poisons the element it recovered on, with the place of the fault: the element keeps the name and the references it parsed before the fault, and the names written after a kind word in the run it skipped are its lost names. An element whose body never closed is poisoned with everything it holds. The resolver reports no reference inside a poisoned element, no reference whose longest resolving prefix is poisoned, such as `a.sub` where the type of `a` names nothing or `A::E` where `A` never closed, and no plain name that a lost name, an unknown base type or a failed import in scope would have supplied. A failed import takes its namespace's references as a note. A keyword used as a name is one fault, not one per use. The checks run no rule on a poisoned element, and no rule that reads a type that names nothing. The first fault is always reported, and a fault that depends on no poisoned node is still reported: nothing is suppressed by count or by distance. A missing `;` before a token that can only start a member is reported and the member kept whole, nothing is poisoned. Proof: `tests/cascade.rs`, one test per cascade class. On a community model of 158 files the faults drop from 1413 to 444: 1065 unresolved names become 103, with the same causes.
 
 ## What the gate cannot enforce
 

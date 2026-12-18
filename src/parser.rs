@@ -10,6 +10,7 @@ use crate::diag::{Code, Diagnostic};
 use crate::expr::{Arg, ArrowArg, Body, Expr};
 use crate::lexer::{lex, Tok, Token};
 use scanml_verified::{matching_close, Class, Cursor};
+use std::collections::HashSet;
 
 /// A fault in the token stream: a `Diagnostic` with a syntax code. The parse
 /// stops at the first fault.
@@ -345,6 +346,13 @@ struct Parser {
     recover: bool,
     /// The faults recovered from, in order.
     faults: Vec<Diagnostic>,
+    /// The element whose header parsed before the fault the parser is
+    /// unwinding from. The member loop keeps it, poisoned, so the names it
+    /// declares still resolve.
+    partial: Option<Element>,
+    /// Keywords already reported as names in this file. The first use is
+    /// the fault, every later use of the same word is the same fault.
+    keyword_names: HashSet<String>,
     /// The file is KerML: its own keywords are reserved, not SysML's.
     kerml: bool,
     /// The short name of the name just read, see `name_with_short`.
@@ -634,6 +642,8 @@ fn parse_with(path: &str, src: &str, recover: bool) -> (Model, Vec<Diagnostic>) 
         path: path.to_string(),
         recover,
         faults: Vec::new(),
+        partial: None,
+        keyword_names: HashSet::new(),
         kerml: path.ends_with(".kerml"),
         last_short: None,
         in_effect: false,
@@ -645,14 +655,18 @@ fn parse_with(path: &str, src: &str, recover: bool) -> (Model, Vec<Diagnostic>) 
     let mut roots = Vec::new();
     while !p.at_eof() {
         let before = p.pos();
+        let span = p.span();
         match p.member(None) {
             Ok(m) => roots.push(m),
             Err(d) => {
-                p.faults.push(d);
                 if !p.recover {
+                    p.faults.push(d);
                     break;
                 }
-                p.skip_member(before, true);
+                let fault = d.span.unwrap_or(span);
+                p.faults.push(d);
+                let lost = p.skip_member(before, true);
+                roots.push(p.poisoned_member(span, fault, lost));
             }
         }
     }
@@ -755,8 +769,68 @@ impl Parser {
     /// member ends at its `;`, or before the `}` that closes its owner. A
     /// bracketed group on the way is skipped whole, by the verified
     /// `matching_close`. At the top level a stray `}` is skipped too. At
-    /// least one token goes, so the parse makes progress.
-    fn skip_member(&mut self, start: usize, top: bool) {
+    /// least one token goes, so the parse makes progress. Returns the
+    /// names the skipped run may have declared.
+    fn skip_member(&mut self, start: usize, top: bool) -> Vec<String> {
+        let from = self.pos();
+        self.skip_member_tokens(start, top);
+        self.lost_names(from, self.pos())
+    }
+
+    /// Names written after a kind word or `def` in a token run: what the
+    /// run would have declared, had it parsed.
+    fn lost_names(&self, from: usize, to: usize) -> Vec<String> {
+        let mut out = Vec::new();
+        for i in from..to {
+            let Tok::Ident(w) = &self.token_at(i).tok else {
+                continue;
+            };
+            if !(self.is_kind_word(w) || w == "def" || w == "package") {
+                continue;
+            }
+            match &self.token_at(i.saturating_add(1)).tok {
+                Tok::Ident(n) if !self.reserved(n) => out.push(n.clone()),
+                Tok::Quoted(n) => out.push(n.clone()),
+                _ => {}
+            }
+        }
+        out
+    }
+
+    /// The element the member loop keeps after a fault: the partial whose
+    /// header parsed, else a `Skipped` stub. Either is poisoned at the
+    /// fault, and carries the names the skipped run may have declared.
+    fn poisoned_member(&mut self, span: Span, fault: Span, lost: Vec<String>) -> Element {
+        let mut el = self
+            .partial
+            .take()
+            .unwrap_or_else(|| Element::new(Kind::Skipped, span));
+        el.poisoned = Some(fault);
+        el.lost = lost;
+        el
+    }
+
+    /// Whether the current token can only start a member or end a body.
+    /// A missing `;` before such a token is reported and the member is
+    /// kept whole, nothing is skipped.
+    fn member_starts(&self) -> bool {
+        match self.peek() {
+            Tok::Punct("}" | "#" | "@") | Tok::Eof | Tok::Block(_) => true,
+            Tok::Ident(w) => {
+                let w = w.as_str();
+                VISIBILITY.contains(&w)
+                    || self.is_kind_word(w)
+                    || matches!(
+                        w,
+                        "package" | "library" | "standard" | "import" | "alias" | "doc" | "comment"
+                    )
+                    || (PREFIXES.contains(&w) && !TAIL_WORDS.contains(&w))
+            }
+            _ => false,
+        }
+    }
+
+    fn skip_member_tokens(&mut self, start: usize, top: bool) {
         loop {
             let tok = self.peek().clone();
             match &tok {
@@ -921,7 +995,11 @@ impl Parser {
                 if !self.recover {
                     return Err(d);
                 }
-                self.faults.push(d);
+                // The name is the fault, not each place it is written: a
+                // later use of the same word refers to the same element.
+                if self.keyword_names.insert(s.clone()) {
+                    self.faults.push(d);
+                }
                 self.bump();
                 Ok(s)
             }
@@ -1002,6 +1080,7 @@ impl Parser {
     /// of the enclosing element, when it has one.
     fn member(&mut self, parent_kind: Option<&str>) -> PResult<Element> {
         let span = self.span();
+        self.partial = None;
 
         if let Tok::Block(_) = self.peek() {
             self.bump();
@@ -1076,7 +1155,10 @@ impl Parser {
         let mut el = Element::new(kind, span);
         el.name = Some(self.name_with_short()?);
         el.short_name = self.last_short.take();
-        self.body_or_semicolon(&mut el, Some("package"))?;
+        if let Err(d) = self.body_or_semicolon(&mut el, Some("package")) {
+            self.partial = Some(el);
+            return Err(d);
+        }
         Ok(el)
     }
 
@@ -1120,6 +1202,14 @@ impl Parser {
         let mut el = Element::new(Kind::Alias, span);
         el.name = Some(self.name_with_short()?);
         el.short_name = self.last_short.take();
+        if let Err(d) = self.alias_target(&mut el) {
+            self.partial = Some(el);
+            return Err(d);
+        }
+        Ok(el)
+    }
+
+    fn alias_target(&mut self, el: &mut Element) -> PResult<()> {
         if !self.eat_kw("for") {
             return Err(self.err_code(Code::ExpectedToken, "expected \"for\" in alias".into()));
         }
@@ -1128,8 +1218,7 @@ impl Parser {
             role: RefRole::Target,
             name,
         });
-        self.body_or_semicolon(&mut el, Some("alias"))?;
-        Ok(el)
+        self.body_or_semicolon(el, Some("alias"))
     }
 
     fn doc(&mut self) -> PResult<Element> {
@@ -1578,7 +1667,23 @@ impl Parser {
             el.short_name = self.last_short.take();
         }
 
-        self.relations(&mut el, is_def)?;
+        if let Err(d) = self.after_name(&mut el, is_def, parent_kind) {
+            self.partial = Some(el);
+            return Err(d);
+        }
+        Ok(el)
+    }
+
+    /// The rest of a declaration after its name: relations, an owned end
+    /// feature, the value, the tail and the body. On a fault the caller
+    /// keeps the element as a poisoned partial, so its name still resolves.
+    fn after_name(
+        &mut self,
+        el: &mut Element,
+        is_def: bool,
+        parent_kind: Option<&str>,
+    ) -> PResult<()> {
+        self.relations(el, is_def)?;
 
         // `end a subsets X feature b : T`: the owned feature follows the end's relations.
         if el.prefixes.iter().any(|p| p == "end") {
@@ -1593,7 +1698,7 @@ impl Parser {
                         el.name = Some(self.name_with_short()?);
                         el.short_name = self.last_short.take();
                     }
-                    self.relations(&mut el, is_def)?;
+                    self.relations(el, is_def)?;
                 }
             }
         }
@@ -1615,7 +1720,7 @@ impl Parser {
         }
 
         // Connector and relationship tails: `connect a to b`, `by x`, `of X from a to b`.
-        self.tail(&mut el)?;
+        self.tail(el)?;
 
         let kind_name = match &el.kind {
             Kind::Definition(k) | Kind::Usage(k) => k.clone(),
@@ -1631,8 +1736,7 @@ impl Parser {
         } else {
             parent_kind.map(str::to_string)
         };
-        self.body_or_semicolon(&mut el, body_kind.as_deref())?;
-        Ok(el)
+        self.body_or_semicolon(el, body_kind.as_deref())
     }
 
     /// Typing, specialization, redefinition, subsetting, in any order.
@@ -2618,6 +2722,12 @@ impl Parser {
         } else if self.in_effect && self.is_kw("then") {
             // The effect of a transition ends where its `then` starts.
             Ok(())
+        } else if self.recover && self.member_starts() {
+            // The member is whole, only its `;` is missing: report that
+            // and go on at the next member, nothing is lost.
+            let d = self.err_missing("\";\"");
+            self.faults.push(d);
+            Ok(())
         } else {
             Err(self.err_missing("\";\" or \"{\""))
         }
@@ -2639,12 +2749,15 @@ impl Parser {
                     )
                     .note(self.path.clone(), open_span, "the \"{\" opens here");
                 if self.recover {
+                    // The owner is poisoned: what it holds is unknown.
+                    el.poisoned = Some(d.span.unwrap_or(open_span));
                     self.faults.push(d);
                     return Ok(());
                 }
                 return Err(d);
             }
             let before = self.pos();
+            let span = self.span();
             match self.member(kind) {
                 Ok(m) => {
                     if self.pos() == before {
@@ -2662,8 +2775,10 @@ impl Parser {
                     if !self.recover {
                         return Err(d);
                     }
+                    let fault = d.span.unwrap_or(span);
                     self.faults.push(d);
-                    self.skip_member(before, false);
+                    let lost = self.skip_member(before, false);
+                    el.members.push(self.poisoned_member(span, fault, lost));
                 }
             }
         }

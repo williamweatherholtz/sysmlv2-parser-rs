@@ -199,39 +199,30 @@ fn a_namespace_with_many_references_notes_three_and_counts_the_rest() {
 }
 
 #[test]
-fn an_import_that_names_nothing_is_a_root_cause() {
+fn an_import_that_names_nothing_is_the_one_root_cause() {
+    // The wildcard import would have supplied any plain name: each miss
+    // under it is a follow-on fault, so the import is the one diagnostic.
     let text = "package P { private import Nowhere::*; part a : Widget; part b : Gadget; }";
     let out = resolve(&[("m.sysml", text)]);
     let codes: Vec<Code> = out.iter().map(|d| d.code).collect();
-    assert_eq!(
-        codes,
-        [
-            Code::UnresolvedImport,
-            Code::UnresolvedName,
-            Code::UnresolvedName
-        ],
-        "{out:?}"
-    );
+    assert_eq!(codes, [Code::UnresolvedImport], "{out:?}");
     assert_eq!(out[0].message, "import names nothing: Nowhere");
-    // Each plain miss points back at the import.
-    for d in &out[1..] {
-        assert_eq!(d.notes.len(), 1, "{d}");
-        assert_eq!(d.notes[0].span, out[0].span);
-        assert!(d.notes[0].text.contains("Nowhere"), "{d}");
-    }
 }
 
 #[test]
-fn an_unknown_namespace_that_was_imported_notes_the_import() {
+fn an_unknown_namespace_that_was_imported_is_a_note_on_the_import() {
+    // The import and the references name the same missing namespace: one
+    // cause, so the references are a note on the import fault.
     let text = "package P { private import Nowhere::*; part a : Nowhere::A; }";
     let out = resolve(&[("m.sysml", text)]);
-    let ns = out
-        .iter()
-        .find(|d| d.code == Code::UnknownNamespace)
-        .expect("namespace fault");
+    assert_eq!(out.len(), 1, "{out:?}");
+    assert_eq!(out[0].code, Code::UnresolvedImport);
+    assert_eq!(out[0].notes.len(), 1, "{}", out[0]);
+    assert_eq!(out[0].notes[0].span, at(1, 49));
     assert!(
-        ns.notes.iter().any(|n| n.text.contains("imported here")),
-        "{ns}"
+        out[0].notes[0].text.contains("1 reference under Nowhere"),
+        "{}",
+        out[0]
     );
 }
 
@@ -245,14 +236,11 @@ fn a_plain_miss_in_a_scope_without_a_broken_import_has_no_note() {
 }
 
 #[test]
-fn a_broken_import_in_an_outer_scope_is_noted_in_an_inner_one() {
+fn a_broken_import_in_an_outer_scope_hides_a_plain_miss_in_an_inner_one() {
     let text = "package P { private import Nowhere::*; package Q { part a : Widget; } }";
     let out = resolve(&[("m.sysml", text)]);
-    let miss = out
-        .iter()
-        .find(|d| d.code == Code::UnresolvedName)
-        .expect("miss");
-    assert_eq!(miss.notes.len(), 1, "{miss}");
+    let codes: Vec<Code> = out.iter().map(|d| d.code).collect();
+    assert_eq!(codes, [Code::UnresolvedImport], "{out:?}");
 }
 
 #[test]
@@ -377,12 +365,17 @@ fn a_recovering_parse_reports_every_fault_and_keeps_the_rest() {
         .filter_map(|f| f.span.map(|s| s.line))
         .collect();
     assert_eq!(lines, [2, 4], "{faults:?}");
-    let names: Vec<&str> = model.roots[0]
-        .members
+    // The faulty members keep their names, poisoned at the fault. The
+    // whole members are not.
+    let members = &model.roots[0].members;
+    let names: Vec<&str> = members.iter().filter_map(|m| m.name.as_deref()).collect();
+    assert_eq!(names, ["a", "b", "c", "d"]);
+    let poisoned: Vec<&str> = members
         .iter()
+        .filter(|m| m.poisoned.is_some())
         .filter_map(|m| m.name.as_deref())
         .collect();
-    assert_eq!(names, ["b", "d"]);
+    assert_eq!(poisoned, ["a", "c"]);
 }
 
 #[test]
@@ -393,12 +386,15 @@ fn recovery_skips_a_whole_body_and_a_bracketed_group() {
         "package P {\n  part a : {\n    part x;\n  }\n  part b : = f(1; 2);\n  part c : C;\n}\n";
     let (model, faults) = scanml::parse_file_all("t.sysml", text);
     assert_eq!(faults.len(), 2, "{faults:?}");
-    let names: Vec<&str> = model.roots[0]
-        .members
-        .iter()
-        .filter_map(|m| m.name.as_deref())
-        .collect();
-    assert_eq!(names, ["c"]);
+    // `a` and `b` are kept, poisoned, with the body of `a` skipped: `x`
+    // is a lost name of `a`, not a member.
+    let members = &model.roots[0].members;
+    let names: Vec<&str> = members.iter().filter_map(|m| m.name.as_deref()).collect();
+    assert_eq!(names, ["a", "b", "c"]);
+    assert!(members[0].poisoned.is_some() && members[0].members.is_empty());
+    assert_eq!(members[0].lost, ["x"]);
+    assert!(members[1].poisoned.is_some());
+    assert!(members[2].poisoned.is_none());
 }
 
 #[test]

@@ -36,6 +36,11 @@ pub fn run(models: &[Model], policy: &Policy) -> Vec<Diagnostic> {
         .map(|c| ix.id_of(&split(&c.every)))
         .collect();
     visit(&ix, models, &mut |m, el, scope, own| {
+        // An element the parser could not finish is poisoned: no rule
+        // runs on it or on what it holds, the syntax fault is the cause.
+        if el.poisoned.is_some() || scope.is_some_and(|s| ix.syntax_poisoned(s)) {
+            return;
+        }
         let in_library = under(&m.path, &policy.dirs.library);
         let in_content = under(&m.path, &policy.dirs.content);
         if in_library || in_content {
@@ -429,10 +434,15 @@ fn check_content_element(
     let c = &policy.content;
     if let Kind::Import = el.kind {
         if c.imports_from_library {
+            // An import that names nothing is the resolver's fault to
+            // report, not a rule fault on top of it.
             let target = el.refs.iter().find(|r| r.role == RefRole::Import);
-            let ok = target
-                .and_then(|r| ix.resolve(scope, &r.name))
-                .is_some_and(|id| in_library_package(ix, id));
+            let ok = target.is_none_or(|r| {
+                ix.resolves(scope, &r.name)
+                    && ix
+                        .resolve(scope, &r.name)
+                        .is_none_or(|id| in_library_package(ix, id))
+            });
             if !ok {
                 faults.push(fault(
                     rule(Rule::LibraryImports),
@@ -479,6 +489,11 @@ fn check_content_element(
                         ),
                     ));
                 }
+                // A type that names nothing, or that is poisoned, is an
+                // earlier fault: the rules on the type do not run.
+                Some(t)
+                    if !ix.resolves(scope, &t.name)
+                        || ix.resolve(scope, &t.name).is_some_and(|id| ix.poisoned(id)) => {}
                 Some(t) => {
                     let resolved = ix.resolve(scope, &t.name);
                     if c.typed_by_library && !resolved.is_some_and(|id| in_library_package(ix, id))
@@ -581,9 +596,11 @@ fn check_content_element(
         let ok = meta.iter().all(|r| {
             let written = r.name.text();
             let resolved = ix.resolve(scope, &r.name).map(|id| ix.path_of(id));
-            c.metadata_exceptions
-                .iter()
-                .any(|e| *e == written || Some(e) == resolved.as_ref())
+            // A prefix that names nothing is the resolver's fault.
+            !ix.resolves(scope, &r.name)
+                || c.metadata_exceptions
+                    .iter()
+                    .any(|e| *e == written || Some(e) == resolved.as_ref())
         });
         if !ok {
             faults.push(fault(
@@ -624,6 +641,9 @@ fn check_connection(
     let Some(def) = ix.resolve(scope, &t.name) else {
         return;
     };
+    if ix.poisoned(def) {
+        return;
+    }
     let approved = policy.approved.iter().find(|a| {
         ix.id_of(&a.def.split("::").map(str::to_string).collect::<Vec<_>>())
             .is_some_and(|id| ix.specializes(def, id))
@@ -664,14 +684,13 @@ fn check_connection(
             .feature(own.or(scope), &end.name)
             .or_else(|| ix.feature(scope, &end.name));
         let Some(f) = feature else {
-            faults.push(fault(
-                rule(Rule::Connections),
-                m,
-                el,
-                format!("connection end {} names nothing", end.name.text()),
-            ));
+            // The resolver reports an end that names nothing.
             continue;
         };
+        // An end whose type is unknown is an earlier fault.
+        if ix.poisoned(f) {
+            continue;
+        }
         let typed_ok = ix.type_of(f).is_some_and(|ty| ix.specializes(ty, want_id))
             || ix.specializes(f, want_id);
         if !typed_ok {

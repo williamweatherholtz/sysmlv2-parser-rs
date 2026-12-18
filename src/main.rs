@@ -65,6 +65,7 @@ fn print_tree(e: &Element, depth: usize) {
         ),
         Kind::Alias => "alias".to_string(),
         Kind::Comment => "comment".to_string(),
+        Kind::Skipped => "skipped".to_string(),
         Kind::Definition(k) => format!("{k} def"),
         Kind::Usage(k) => {
             if k.is_empty() {

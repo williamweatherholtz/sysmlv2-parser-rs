@@ -61,6 +61,10 @@ pub enum Kind {
     Usage(String),
     /// A keyword statement such as `satisfy` or `connect`, or `expression`.
     Relationship(String),
+    /// A run of tokens the recovering parser skipped after a fault, with no
+    /// header parsed before the fault. It declares nothing. Its `lost`
+    /// names say what the run may have declared.
+    Skipped,
 }
 
 /// The role a referenced name plays on its element.
@@ -119,6 +123,15 @@ pub struct Element {
     /// The feature value after `=`, `:=` or `default`, or the expression of
     /// an expression statement.
     pub value: Option<Box<Expr>>,
+    /// The place of the fault the parser stopped at inside this element,
+    /// when it could not finish it. A poisoned element may lack members,
+    /// references or a value. The resolver and the checks report nothing
+    /// that depends on it, so one fault gives one diagnostic.
+    pub poisoned: Option<Span>,
+    /// Names the parser skipped past after the fault, each written after a
+    /// kind word: declarations the skipped run may have held. A reference
+    /// to one of them is not reported.
+    pub lost: Vec<String>,
 }
 
 impl Element {
@@ -138,6 +151,8 @@ impl Element {
             import_scope: String::new(),
             visibility: None,
             value: None,
+            poisoned: None,
+            lost: Vec::new(),
         }
     }
 
