@@ -170,7 +170,12 @@ pub fn run(
     let n = models.len();
     match stdlib::load(&stdlib::roots_needed(&models)) {
         Ok(lib) => models.extend(lib),
-        Err(e) => return vec![Diagnostic::file(Code::Io, "", e)],
+        Err(e) => {
+            return vec![
+                Diagnostic::file(Code::Io, "", "the standard library does not load")
+                    .note_verbatim(e),
+            ];
+        }
     }
     faults.extend(resolve::check_names_with(
         &models,

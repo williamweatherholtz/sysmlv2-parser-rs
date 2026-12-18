@@ -1,8 +1,10 @@
 //! The `scanml` command: `parse` prints the tree of a file, `check` runs the
-//! gate of a repository under its policy.
+//! gate of a repository under its policy, `explain` prints the long form of
+//! a diagnostic code.
 
 use scanml::ast::{Element, Kind};
 use scanml::gate;
+use scanml::{Code, Diagnostic};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -16,9 +18,10 @@ fn main() -> ExitCode {
         Some("parse") => parse(args.get(1..).unwrap_or(&[])),
         Some("check") => check(args.get(1..).unwrap_or(&[])),
         Some("resolve") => resolve(args.get(1..).unwrap_or(&[])),
+        Some("explain") => explain(args.get(1..).unwrap_or(&[])),
         _ => {
             eprintln!(
-                "usage:\n  scanml parse <file.sysml>...\n  scanml resolve [--no-stdlib] [--no-redefinitions] <file or dir>...\n  scanml check [--staged] [--root <dir>] [--policy <file>]\n  scanml version"
+                "usage:\n  scanml parse <file.sysml>...\n  scanml resolve [--no-stdlib] [--no-redefinitions] <file or dir>...\n  scanml check [--staged] [--root <dir>] [--policy <file>]\n  scanml explain [<CODE>]\n  scanml version"
             );
             ExitCode::from(2)
         }
@@ -31,7 +34,11 @@ fn parse(files: &[String]) -> ExitCode {
         let text = match std::fs::read_to_string(f) {
             Ok(t) => t,
             Err(e) => {
-                eprintln!("{f}: {e}");
+                eprintln!(
+                    "{}",
+                    Diagnostic::file(Code::Io, f.as_str(), format!("file \"{f}\" does not read"))
+                        .note_verbatim(e.to_string())
+                );
                 code = ExitCode::FAILURE;
                 continue;
             }
@@ -123,7 +130,16 @@ fn check(args: &[String]) -> ExitCode {
     let policy = match gate::Policy::load(&policy_path) {
         Ok(p) => p,
         Err(e) => {
-            eprintln!("{e}");
+            eprintln!(
+                "{}",
+                Diagnostic::file(
+                    Code::Config,
+                    "",
+                    format!("policy \"{}\" does not load", policy_path.display())
+                )
+                .note_verbatim(e)
+            );
+            hint();
             return ExitCode::from(2);
         }
     };
@@ -137,7 +153,15 @@ fn check(args: &[String]) -> ExitCode {
     dirs.sort();
     dirs.dedup();
     if dirs.is_empty() {
-        eprintln!("{}: no directory under [dirs]", policy_path.display());
+        eprintln!(
+            "{}",
+            Diagnostic::file(
+                Code::Config,
+                policy_path.display().to_string(),
+                "no directory under [dirs]"
+            )
+        );
+        hint();
         return ExitCode::from(2);
     }
     let sources = if staged {
@@ -148,7 +172,12 @@ fn check(args: &[String]) -> ExitCode {
     let sources = match sources {
         Ok(s) => s,
         Err(e) => {
-            eprintln!("{e}");
+            eprintln!(
+                "{}",
+                Diagnostic::file(Code::Io, "", "the sources under the root do not read")
+                    .note_verbatim(e)
+            );
+            hint();
             return ExitCode::from(2);
         }
     };
@@ -158,7 +187,11 @@ fn check(args: &[String]) -> ExitCode {
             match gate::git(&root, &["diff", "--cached", "-U0", "--", f]) {
                 Ok(d) => diffs.push((f.clone(), d)),
                 Err(e) => {
-                    eprintln!("{e}");
+                    eprintln!(
+                        "{}",
+                        Diagnostic::file(Code::Io, "", "git diff does not run").note_verbatim(e)
+                    );
+                    hint();
                     return ExitCode::from(2);
                 }
             }
@@ -173,7 +206,35 @@ fn check(args: &[String]) -> ExitCode {
             eprintln!("{f}");
         }
         eprintln!("{}", summary(&faults));
+        hint();
         ExitCode::FAILURE
+    }
+}
+
+/// One line after the faults, which points at the long form of a code.
+fn hint() {
+    eprintln!("for more about a code, run: scanml explain <CODE>");
+}
+
+/// `scanml explain <CODE>` prints the long form of one code. Without a
+/// code it lists every code with its title.
+fn explain(args: &[String]) -> ExitCode {
+    match args.first() {
+        None => {
+            for e in scanml::explain::all() {
+                println!("{}  {}", e.code.id(), e.title);
+            }
+            ExitCode::SUCCESS
+        }
+        Some(id) => {
+            if let Some(e) = scanml::explain::explain(id) {
+                print!("{}", e.render());
+                ExitCode::SUCCESS
+            } else {
+                eprintln!("no code {id}, run scanml explain for the list");
+                ExitCode::from(2)
+            }
+        }
     }
 }
 
@@ -191,7 +252,12 @@ fn resolve(args: &[String]) -> ExitCode {
     let sources = match gate::sources_under(&root, &paths) {
         Ok(s) => s,
         Err(e) => {
-            eprintln!("{e}");
+            eprintln!(
+                "{}",
+                Diagnostic::file(Code::Io, "", "the sources under the root do not read")
+                    .note_verbatim(e)
+            );
+            hint();
             return ExitCode::from(2);
         }
     };
@@ -214,7 +280,12 @@ fn resolve(args: &[String]) -> ExitCode {
         match scanml::stdlib::load(&scanml::stdlib::roots_needed(&models)) {
             Ok(lib) => models.extend(lib),
             Err(e) => {
-                eprintln!("{e}");
+                eprintln!(
+                    "{}",
+                    Diagnostic::file(Code::Io, "", "the standard library does not load")
+                        .note_verbatim(e)
+                );
+                hint();
                 return ExitCode::from(2);
             }
         }
@@ -228,6 +299,7 @@ fn resolve(args: &[String]) -> ExitCode {
             println!("ok: {n} files");
         } else {
             eprintln!("{parse_faults} syntax fault(s) in {n} files");
+            hint();
         }
     } else {
         eprintln!(
@@ -239,13 +311,14 @@ fn resolve(args: &[String]) -> ExitCode {
                 String::new()
             }
         );
+        hint();
         code = ExitCode::FAILURE;
     }
     code
 }
 
 /// `N fault(s): 3 N001, 1 S007`, codes in the order first seen.
-fn summary(faults: &[scanml::Diagnostic]) -> String {
+fn summary(faults: &[Diagnostic]) -> String {
     let mut counts: Vec<(String, usize)> = Vec::new();
     for f in faults {
         let id = f.code.id();

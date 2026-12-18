@@ -287,6 +287,19 @@ impl Diagnostic {
         self
     }
 
+    /// Add a note that quotes text from outside scanml as it is: the
+    /// operating system, git or the TOML parser. The wording contract does
+    /// not apply, since the text is not ours.
+    #[must_use]
+    pub fn note_verbatim(mut self, text: impl Into<String>) -> Self {
+        self.notes.push(Note {
+            path: String::new(),
+            span: None,
+            text: text.into(),
+        });
+        self
+    }
+
     /// Add a note without a place.
     #[must_use]
     pub fn note_text(mut self, text: impl Into<String>) -> Self {

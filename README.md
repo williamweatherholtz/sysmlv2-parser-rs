@@ -19,6 +19,7 @@ scanml parse model/vehicle.sysml      # print the element tree of one file
 scanml resolve model/                 # print every fault of syntax and every name that resolves to nothing
 scanml check                          # check the repository under scanml.toml
 scanml check --staged                 # check the git index, for a pre-commit hook
+scanml explain S007                   # the long form of a code: the rule, a text that fails, the same text fixed
 scanml version
 ```
 
@@ -265,11 +266,11 @@ m.sysml:1:18: [S003] "standard" is a keyword, not a name
 m.sysml:5:1: [S007] expected "}", found end of file
   note: m.sysml:1:11: the "{" opens here
   help: m.sysml:5:1: write "}" here "}"
-m.sysml:1:40: [N003] unresolved name Vehicel
+m.sysml:1:40: [N003] unresolved name "Vehicel"
   help: m.sysml:1:40: a similar name is in scope: Vehicle "Vehicle"
-m.sysml:1:78: [N006] fuelTank::mass reaches a nested feature with "::", only an enumeration value may be named that way
+m.sysml:1:78: [N006] "fuelTank::mass" reaches a nested feature with "::", only an enumeration value may be named that way
   help: m.sysml:1:78: use dot notation to reach the feature through the usage "fuelTank.mass"
-model/m.sysml:1:36: [R005] ref usage x is not allowed in content
+model/m.sysml:1:36: [R005] ref usage "x" is not allowed in content
   help: policy content.owned: drop "ref" so the usage is owned, or set content.references = true
 ```
 
@@ -283,6 +284,8 @@ Each help carries an applicability, after the rustc convention. It says how far 
 | `Unspecified` | Text only. No tool applies it. | Every policy help: it names the policy key and the one-line change that satisfies the rule. |
 
 A similar name is one within two edits of the name that missed, and under half its length away, so a short name is never near anything. The candidates for a plain name are the members in scope, imported and inherited, and the root packages. The candidates for a member are the members of the longest prefix that resolves. Proof: `a_keyword_as_a_name_is_the_problem_and_the_quoted_name_is_the_help`, `an_unclosed_brace_proposes_the_close_as_machine_applicable`, `an_unresolved_name_names_a_similar_name_in_scope`, `a_short_name_is_not_near_anything`, `a_policy_message_states_the_problem_and_its_help_names_the_key`, `no_message_proposes_a_fix`.
+
+Depth on demand, as `rustc --explain` gives it. A fault line carries its code and a short message. `scanml explain <CODE>` prints the long form: the rule and the reason it exists, with the language clause or the policy key, a smallest text that fails with exactly that code, the same text fixed, and for a policy rule the `scanml.toml` lines that turn it on. `scanml explain` alone lists every code with its title. A run with faults ends with `for more about a code, run: scanml explain <CODE>`. Every explanation is executable: `tests/explain.rs` runs each failing text through its stage and demands exactly that one code, then runs the fixed text and demands none, so an explanation that drifts from the code fails the build. The `R015` examples are staged diffs, the `X001` example is a file name, the `X002` examples are policy texts.
 
 Under `[report] stop = "never"`, the default, the parser recovers from a syntax fault at the next member: it skips to the `;` that ends the member or to the `}` that closes its owner, and a bracketed group is skipped whole. A fault that leaves the member readable is reported and the member still counts: a bare `import`, a keyword as a name, a `succession` without `first`. So the names such a member brings are not follow-on faults. A lexer fault ends the file. Every stage then runs on what parsed, and one run reports the syntax, name and policy faults together. The summary line counts by code: `80 fault(s): 8 N005, 72 N003 in 16 files, after 42 syntax fault(s)`. Proof: `a_recovering_parse_reports_every_fault_and_keeps_the_rest`, `recovery_skips_a_whole_body_and_a_bracketed_group`, `recovery_across_a_stray_closing_brace_at_the_top_level`, `a_recovering_parse_keeps_a_bare_import_a_keyword_name_and_a_bare_succession`, `a_lexer_fault_ends_the_file`. The corpus test parses every file in both modes and demands the same result.
 
