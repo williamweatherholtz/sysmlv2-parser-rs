@@ -419,3 +419,26 @@ fn a_single_import_brings_the_short_name() {
     );
     assert_eq!(faults, [] as [String; 0]);
 }
+
+#[test]
+fn an_element_spans_its_header_and_a_name_spans_the_name_token() {
+    use scanml::Span;
+    let m = parse_file(
+        "t.sysml",
+        "package P {\n  abstract part def A :> B {\n    part b : B;\n  }\n  private import X::*;\n}\n",
+    )
+    .unwrap();
+    let p = &m.roots[0];
+    assert_eq!(p.span, Span::range(1, 1, 1, 10));
+    assert_eq!(p.name_span, Some(Span::range(1, 9, 1, 10)));
+    let a = &p.members[0];
+    assert_eq!(a.span, Span::range(2, 3, 2, 22));
+    assert_eq!(a.name_span, Some(Span::range(2, 21, 2, 22)));
+    assert_eq!(a.refs[0].name.span, Span::range(2, 26, 2, 27));
+    let b = &a.members[0];
+    assert_eq!(b.span, Span::range(3, 5, 3, 11));
+    let i = &p.members[1];
+    assert_eq!(i.span, Span::range(5, 3, 5, 22));
+    assert_eq!(i.name_span, None);
+    assert_eq!(i.refs[0].name.span, Span::range(5, 18, 5, 19));
+}

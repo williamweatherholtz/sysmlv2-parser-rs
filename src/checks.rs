@@ -13,8 +13,10 @@ fn under(path: &str, dirs: &[String]) -> bool {
         .any(|d| path.starts_with(&format!("{}/", d.trim_end_matches('/'))))
 }
 
+/// A fault on an element is marked at its name, or at its header when it
+/// has no name.
 fn fault(code: Code, m: &Model, el: &Element, msg: String) -> Diagnostic {
-    Diagnostic::at(code, m.path.clone(), el.span, msg)
+    Diagnostic::at(code, m.path.clone(), el.name_span.unwrap_or(el.span), msg)
 }
 
 /// A policy fault with a help that names the policy key and the one-line

@@ -274,8 +274,13 @@ fn check_homes(models: &[Model], policy: &Policy) -> Vec<Diagnostic> {
 
 /// A homes fault with a help that names the policy key and the change.
 fn home(m: &Model, el: &Element, msg: String, change: &str) -> Diagnostic {
-    Diagnostic::at(Code::Policy(Rule::Homes), m.path.clone(), el.span, msg)
-        .help_text(format!("policy {}: {change}", Rule::Homes.key()))
+    Diagnostic::at(
+        Code::Policy(Rule::Homes),
+        m.path.clone(),
+        el.name_span.unwrap_or(el.span),
+        msg,
+    )
+    .help_text(format!("policy {}: {change}", Rule::Homes.key()))
 }
 
 fn check_root_names(models: &[Model]) -> Vec<Diagnostic> {
@@ -289,7 +294,7 @@ fn check_root_names(models: &[Model]) -> Vec<Diagnostic> {
                         Diagnostic::at(
                             Code::Policy(Rule::RootNames),
                             m.path.clone(),
-                            r.span,
+                            r.name_span.unwrap_or(r.span),
                             format!("root package \"{n}\" is already defined in {first}"),
                         )
                         .help_text(format!(

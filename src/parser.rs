@@ -362,6 +362,8 @@ struct Parser {
     kerml: bool,
     /// The short name of the name just read, see `name_with_short`.
     last_short: Option<String>,
+    /// The span of the name token `ident` last read.
+    last_ident: Span,
     /// Inside the effect of a transition: a `then` ends the effect, it
     /// belongs to the transition.
     in_effect: bool,
@@ -639,7 +641,7 @@ fn parse_with(path: &str, src: &str, recover: bool) -> (Model, Vec<Diagnostic>) 
     };
     let eof = toks.last().cloned().unwrap_or(Token {
         tok: Tok::Eof,
-        span: Span { line: 1, col: 1 },
+        span: Span::point(1, 1),
     });
     let classes = toks.iter().map(|t| class_of(&t.tok)).collect();
     let len = toks.len().max(1);
@@ -651,6 +653,7 @@ fn parse_with(path: &str, src: &str, recover: bool) -> (Model, Vec<Diagnostic>) 
         keyword_names: HashSet::new(),
         kerml: path.ends_with(".kerml"),
         last_short: None,
+        last_ident: Span::point(1, 1),
         in_effect: false,
         toks,
         classes,
@@ -962,32 +965,21 @@ impl Parser {
             applicability,
         )
     }
-    /// The position right after the token before the current one.
+    /// The point right after the token before the current one.
     fn prev_end(&self) -> Span {
         let Some(i) = self.cur.pos.checked_sub(1) else {
             return self.span();
         };
-        let t = self.token_at(i);
-        let (text, extra) = match &t.tok {
-            Tok::Ident(s) | Tok::Number(s) | Tok::Block(s) => (s.as_str(), 0),
-            Tok::Quoted(s) | Tok::Str(s) => (s.as_str(), 2),
-            Tok::Punct(p) => (*p, 0),
-            Tok::Eof => return t.span,
-        };
-        let mut line = t.span.line;
-        let mut col = t.span.col;
-        for c in text.chars() {
-            if c == '\n' {
-                line = line.saturating_add(1);
-                col = 1;
-            } else {
-                col = col.saturating_add(1);
-            }
-        }
-        Span {
-            line,
-            col: col.saturating_add(extra),
-        }
+        self.token_at(i).span.end()
+    }
+    /// The span from `start` through the token last consumed.
+    fn since(&self, start: Span) -> Span {
+        start.to(self.prev_end())
+    }
+    /// Record the name as written: the token last consumed.
+    fn take_name_span(&mut self, el: &mut Element) {
+        el.name_span = Some(self.last_ident);
+        el.span = self.since(el.span);
     }
     fn describe_prev(&self) -> String {
         let Some(i) = self.cur.pos.checked_sub(1) else {
@@ -1047,10 +1039,12 @@ impl Parser {
                 if self.keyword_names.insert(s.clone()) {
                     self.faults.push(d);
                 }
+                self.last_ident = self.span();
                 self.bump();
                 Ok(s)
             }
             Tok::Ident(s) | Tok::Quoted(s) => {
+                self.last_ident = self.span();
                 self.bump();
                 Ok(s)
             }
@@ -1088,11 +1082,12 @@ impl Parser {
         Ok(QName {
             parts,
             chain: Vec::new(),
-            span,
+            span: self.since(span),
         })
     }
 
-    /// A qualified name with an optional feature chain: `A::b.c.d`.
+    /// A qualified name with an optional feature chain: `A::b.c.d`. The
+    /// span covers the chain too.
     fn feature_path(&mut self) -> PResult<QName> {
         let mut name = self.qname()?;
         while self.is_punct(".") && matches!(self.peek_at(1), Tok::Ident(_) | Tok::Quoted(_)) {
@@ -1106,6 +1101,7 @@ impl Parser {
             }
             name.chain.push(seg);
         }
+        name.span = self.since(name.span);
         Ok(name)
     }
 
@@ -1193,7 +1189,7 @@ impl Parser {
         } else {
             self.feature(parent_kind)?
         };
-        el.span = span;
+        el.span = span.to(el.span);
         el.visibility = visibility;
         Ok(el)
     }
@@ -1210,6 +1206,7 @@ impl Parser {
         let mut el = Element::new(kind, span);
         el.name = Some(self.name_with_short()?);
         el.short_name = self.last_short.take();
+        self.take_name_span(&mut el);
         if let Err(d) = self.body_or_semicolon(&mut el, Some("package")) {
             self.partial = Some(el);
             return Err(d);
@@ -1240,6 +1237,7 @@ impl Parser {
                 ));
             }
         }
+        el.span = self.since(el.span);
         while self.is_punct("[") {
             self.balanced("[", "]")?;
         }
@@ -1257,6 +1255,7 @@ impl Parser {
         let mut el = Element::new(Kind::Alias, span);
         el.name = Some(self.name_with_short()?);
         el.short_name = self.last_short.take();
+        self.take_name_span(&mut el);
         if let Err(d) = self.alias_target(&mut el) {
             self.partial = Some(el);
             return Err(d);
@@ -1283,9 +1282,11 @@ impl Parser {
         if self.is_punct("<") {
             el.name = Some(self.name_with_short()?);
             el.short_name = self.last_short.take();
+            self.take_name_span(&mut el);
         } else if let Tok::Ident(s) = self.peek() {
             if s != "locale" {
                 el.name = Some(self.ident()?);
+                self.take_name_span(&mut el);
             }
         }
         if self.eat_kw("locale") {
@@ -1302,9 +1303,11 @@ impl Parser {
         if self.is_punct("<") {
             el.name = Some(self.name_with_short()?);
             el.short_name = self.last_short.take();
+            self.take_name_span(&mut el);
         } else if let Tok::Ident(s) = self.peek() {
             if s != "about" && s != "locale" {
                 el.name = Some(self.ident()?);
+                self.take_name_span(&mut el);
             }
         }
         if self.eat_kw("about") {
@@ -1325,6 +1328,7 @@ impl Parser {
             if let Tok::Ident(s) = self.peek() {
                 if s != "language" {
                     el.name = Some(self.ident()?);
+                    self.take_name_span(&mut el);
                 }
             }
         }
@@ -1430,9 +1434,11 @@ impl Parser {
                         && matches!(self.peek_at(1), Tok::Punct(":"))
                     {
                         el.name = Some(self.ident()?);
+                        el.name_span = Some(self.last_ident);
                     }
                     self.eat_punct(":");
                     let name = self.qname()?;
+                    el.span = self.since(el.span);
                     el.kind = Kind::Usage("metadata".into());
                     el.refs.push(Reference {
                         role: RefRole::Typing,
@@ -1718,6 +1724,7 @@ impl Parser {
                     self.faults.push(d);
                 }
                 if end_follows {
+                    el.span = self.since(el.span);
                     let name = self.feature_path()?;
                     el.refs.push(Reference {
                         role: RefRole::Target,
@@ -1729,11 +1736,15 @@ impl Parser {
                     }
                     el.name = Some(self.name_with_short()?);
                     el.short_name = self.last_short.take();
+                    self.take_name_span(&mut el);
                 }
             }
         } else if self.is_punct("<") {
             el.name = Some(self.name_with_short()?);
             el.short_name = self.last_short.take();
+            self.take_name_span(&mut el);
+        } else {
+            el.span = self.since(el.span);
         }
 
         if let Err(d) = self.after_name(&mut el, is_def, parent_kind) {
@@ -1766,6 +1777,7 @@ impl Parser {
                     if matches!(self.peek(), Tok::Ident(_) | Tok::Quoted(_)) {
                         el.name = Some(self.name_with_short()?);
                         el.short_name = self.last_short.take();
+                        self.take_name_span(el);
                     }
                     self.relations(el, is_def)?;
                 }
@@ -1996,6 +2008,7 @@ impl Parser {
                         let span = self.span();
                         let mut item = Element::new(Kind::Usage("item".into()), span);
                         item.name = Some(self.ident()?);
+                        item.name_span = Some(self.last_ident);
                         self.bump();
                         payload = Some(item);
                     }
@@ -2122,6 +2135,7 @@ impl Parser {
             let mut p = Element::new(Kind::Usage("item".into()), span);
             if named {
                 p.name = Some(self.ident()?);
+                p.name_span = Some(self.last_ident);
             }
             self.bump();
             let name = self.qname()?;
@@ -2182,14 +2196,15 @@ impl Parser {
         let end_name = if declared {
             let n = self.ident()?;
             self.bump();
-            Some(n)
+            Some((n, self.last_ident))
         } else {
             None
         };
         let name = self.feature_path()?;
-        if let Some(n) = end_name {
+        if let Some((n, name_span)) = end_name {
             let mut end = Element::new(Kind::Usage("end".into()), span);
             end.name = Some(n);
+            end.name_span = Some(name_span);
             end.prefixes.push("end".into());
             end.refs.push(Reference {
                 role: RefRole::Subsetting,
@@ -2288,6 +2303,7 @@ impl Parser {
                 let var_span = self.span();
                 let mut var = Element::new(Kind::Usage("attribute".into()), var_span);
                 var.name = Some(self.ident()?);
+                var.name_span = Some(self.last_ident);
                 if self.eat_punct(":") {
                     let name = self.qname()?;
                     var.refs.push(Reference {
@@ -2505,6 +2521,7 @@ impl Parser {
                     }
                     Tok::Ident(_) | Tok::Quoted(_) => {
                         self.bump();
+                        let seg_start = self.span();
                         let mut seg = self.ident()?;
                         // `cu.charging::a`: a qualified segment. Pilot p6: 0 issues.
                         while self.is_punct("::")
@@ -2517,16 +2534,16 @@ impl Parser {
                         match e {
                             Expr::Ref(mut q) => {
                                 q.chain.push(seg);
+                                q.span = self.since(q.span);
                                 e = Expr::Ref(q);
                             }
                             other => {
-                                let span = self.span();
                                 e = Expr::Chain(
                                     Box::new(other),
                                     QName {
                                         parts: vec![seg],
                                         chain: Vec::new(),
-                                        span,
+                                        span: self.since(seg_start),
                                     },
                                 );
                             }

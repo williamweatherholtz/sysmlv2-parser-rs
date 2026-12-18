@@ -30,7 +30,7 @@ A pre-commit hook is two lines:
 exec scanml check --staged
 ```
 
-Faults print as `path:line:col: [CODE] message`, each with notes that point at the root cause when it lies elsewhere. The exit code is 1 on a fault, 2 on a bad invocation. See [Diagnostics](#diagnostics).
+A fault prints with the source line it names and a label under the span, and `--short` prints the one-line form `path:line:col: [CODE] message`. Notes point at the root cause when it lies elsewhere. The exit code is 1 on a fault, 2 on a bad invocation. See [Diagnostics](#diagnostics).
 
 ## What `check` enforces
 
@@ -241,7 +241,20 @@ Every fault is one `Diagnostic`: a stable code, a place, a message for people, n
 | `R001` to `R016` | Policy: one code per rule, in the order of the tables above. | `R003 part "p" carries no type` |
 | `X001`, `X002` | Environment: a file that does not read, a policy that does not parse. | |
 
-Root causes are reported once, first, and the faults they cause point back at them:
+A place is a span: a start line and column and an end, both from 1, the end one past the last character. A token, a name as written, and the header of an element from its first prefix word through its name each carry their span. A fault marks the smallest span that shows it: a typing fault the type name, an unresolved import the imported path, a policy fault the element name, a missing token the point right after the token it belongs to.
+
+`scanml` prints each fault around the user's own code. The header line names the place and the code. The source line of every place the fault names follows, with carets under the primary span and the message, and dashes under each note and its text, in source order. A note in another file gets its own excerpt after a `::: path` line. A tab counts as one column.
+
+```
+imp.sysml:3:12: [N003] unresolved name Widget
+  |
+2 |   private import Nowhere::*;
+  |                  ------- maybe from this import, which names nothing: Nowhere
+3 |   part a : Widget;
+  |            ^^^^^^ unresolved name Widget
+```
+
+`--short` on `parse`, `resolve` and `check` prints the compact form, one line and one `note:` line each. Root causes are reported once, first, and the faults they cause point back at them:
 
 ```
 ch1/Greenhouse.sysml:126:41: [N001] namespace "DS_Views" is not defined in any file or library: 134 references
@@ -256,7 +269,7 @@ brace.sysml:5:1: [S007] expected "}", found end of file
   note: brace.sysml:1:11: the "{" opens here
 ```
 
-A missing `;` is reported right after the token it belongs to, not at the next member. An unclosed `{`, `(` or `[` notes its open.
+In the library, `Diagnostic` prints the compact form with `Display`, and `scanml::render` gives the rendered form from a closure that returns a file's text by its path. A missing `;` is reported right after the token it belongs to, not at the next member. An unclosed `{`, `(` or `[` notes its open. Proof: `tests/render.rs`, one exact rendering per class.
 
 The message states the problem and never proposes the fix. The fix is a help, rendered after the notes. A help may carry a replacement: the text that belongs at its place, a token to insert or the text that replaces the token there. The replacement renders in quotes after the help text.
 
