@@ -93,7 +93,7 @@ fn gate_reports_an_unresolved_type() {
         .map(ToString::to_string)
         .collect::<Vec<String>>();
     assert_eq!(faults.len(), 1);
-    assert!(faults[0].contains("unresolved name Q"), "{}", faults[0]);
+    assert!(faults[0].contains("unresolved name \"Q\""), "{}", faults[0]);
 }
 
 #[test]
@@ -178,7 +178,7 @@ fn a_broken_feature_chain_is_reported() {
     assert!(
         faults
             .iter()
-            .any(|f| f.contains("[N002] car has no member wheel")),
+            .any(|f| f.contains("[N002] \"car\" has no member \"wheel\"")),
         "{faults:?}"
     );
 }
@@ -287,7 +287,9 @@ fn a_statement_target_that_does_not_exist_is_reported() {
         .map(ToString::to_string)
         .collect::<Vec<String>>();
         assert!(
-            faults.iter().any(|f| f.contains("unresolved name nope")),
+            faults
+                .iter()
+                .any(|f| f.contains("unresolved name \"nope\"")),
             "{stmt}: {faults:?}"
         );
     }

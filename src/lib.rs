@@ -14,6 +14,7 @@ pub mod parser;
 pub mod policy;
 pub mod resolve;
 pub mod stdlib;
+pub mod wording;
 #[rustfmt::skip]
 #[allow(clippy::too_many_lines)]
 mod stdlib_files;

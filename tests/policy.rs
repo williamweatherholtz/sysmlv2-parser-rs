@@ -97,7 +97,7 @@ fn a_wrong_end_type_is_refused() {
     assert!(
         faults
             .iter()
-            .any(|f| f.contains("connection end a is not a Governance::Decision")),
+            .any(|f| f.contains("connection end \"a\" is not a \"Governance::Decision\"")),
         "{faults:?}"
     );
 }
@@ -156,7 +156,7 @@ fn a_library_metadata_definition_needs_an_exception() {
     assert!(
         faults
             .iter()
-            .any(|f| f.contains("metadata definition X::Tag is not allowed")),
+            .any(|f| f.contains("metadata definition \"X::Tag\" is not allowed")),
         "{faults:?}"
     );
 }
@@ -175,7 +175,7 @@ fn a_library_connection_definition_must_be_approved() {
     assert!(
         faults
             .iter()
-            .any(|f| f.contains("connection definition X::Link is not an approved connection")),
+            .any(|f| f.contains("connection definition \"X::Link\" is not an approved connection")),
         "{faults:?}"
     );
 }
@@ -245,7 +245,7 @@ fn an_operator_outside_the_list_is_refused() {
     let faults = run_expr(&model);
     assert_eq!(faults.len(), 1, "{faults:?}");
     assert!(
-        faults[0].contains("operator ** is not allowed"),
+        faults[0].contains("operator \"**\" is not allowed"),
         "{faults:?}"
     );
 }
@@ -256,7 +256,7 @@ fn a_function_outside_the_list_is_refused() {
     let faults = run_expr(&model);
     assert_eq!(faults.len(), 1, "{faults:?}");
     assert!(
-        faults[0].contains("function abs is not allowed"),
+        faults[0].contains("function \"abs\" is not allowed"),
         "{faults:?}"
     );
 }
@@ -268,7 +268,7 @@ fn an_arrow_operation_is_an_operator() {
     assert!(
         faults
             .iter()
-            .any(|f| f.contains("operator -> is not allowed")),
+            .any(|f| f.contains("operator \"->\" is not allowed")),
         "{faults:?}"
     );
 }
@@ -318,7 +318,7 @@ fn a_standard_library_name_that_does_not_exist_is_refused() {
     let faults = run_expr(model);
     assert_eq!(faults.len(), 1, "{faults:?}");
     assert!(
-        faults[0].contains("[N002] ScalarValues has no member Nope"),
+        faults[0].contains("[N002] \"ScalarValues\" has no member \"Nope\""),
         "{faults:?}"
     );
 }
@@ -411,7 +411,7 @@ fn a_disciplined_model_passes() {
 fn an_untyped_usage_is_refused() {
     one_fault(
         "package Fleet { private import Kinds::*; part truck; }",
-        "part truck carries no type",
+        "part \"truck\" carries no type",
     );
 }
 
@@ -419,7 +419,7 @@ fn an_untyped_usage_is_refused() {
 fn a_type_outside_the_list_is_refused() {
     one_fault(
         "package Fleet { private import Kinds::*; part p : Parts::Part; }",
-        "type Parts::Part is not in the policy's list of types",
+        "type \"Parts::Part\" is not in the policy's list of types",
     );
 }
 
@@ -468,7 +468,7 @@ fn an_import_of_content_is_refused() {
 fn a_requirement_without_a_constraint_is_refused() {
     one_fault(
         "package Fleet { private import Kinds::*; part truck : Vehicle; requirement weight : Need; satisfy weight by truck; }",
-        "requirement weight holds no constraint",
+        "requirement \"weight\" holds no constraint",
     );
 }
 
@@ -513,11 +513,11 @@ fn a_definition_name_must_be_upper_camel() {
     .collect::<Vec<String>>();
     assert_eq!(faults.len(), 2, "{faults:?}");
     assert!(
-        faults[0].contains("name vehicle is not UpperCamel"),
+        faults[0].contains("name \"vehicle\" is not UpperCamel"),
         "{faults:?}"
     );
     assert!(
-        faults[1].contains("name Truck is not lowerCamel"),
+        faults[1].contains("name \"Truck\" is not lowerCamel"),
         "{faults:?}"
     );
 }
@@ -526,7 +526,7 @@ fn a_definition_name_must_be_upper_camel() {
 fn an_unsatisfied_requirement_is_refused() {
     one_fault(
         "package Fleet { private import Kinds::*; private import SI::*; part truck : Vehicle; requirement weight : Need { require constraint { true } } }",
-        "weight is not covered by a satisfy statement",
+        "\"weight\" is not covered by any \"satisfy\" statement",
     );
 }
 
@@ -534,7 +534,7 @@ fn an_unsatisfied_requirement_is_refused() {
 fn an_unallocated_function_is_refused() {
     one_fault(
         "package Fleet { private import Kinds::*; part truck : Vehicle; action move : Function; }",
-        "move is not covered by a allocate statement",
+        "\"move\" is not covered by any \"allocate\" statement",
     );
 }
 
@@ -557,7 +557,7 @@ fn a_coverage_definition_outside_the_model_is_refused() {
     .collect::<Vec<String>>();
     assert_eq!(
         faults,
-        ["[X002] the policy names Kinds::Nope, which is not in the model"]
+        ["[X002] the policy names \"Kinds::Nope\", which is not in the model"]
     );
 }
 
@@ -583,7 +583,7 @@ fn a_type_outside_a_library_package_is_refused() {
     .collect::<Vec<String>>();
     assert_eq!(faults.len(), 1, "{faults:?}");
     assert!(
-        faults[0].contains("type Defs::Local is not in a library package"),
+        faults[0].contains("type \"Defs::Local\" is not in a library package"),
         "{faults:?}"
     );
 }

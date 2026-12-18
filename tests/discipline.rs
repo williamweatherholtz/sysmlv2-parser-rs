@@ -191,25 +191,28 @@ fn a_file_outside_both_directories_is_not_disciplined() {
 
 #[test]
 fn an_untyped_port_is_refused() {
-    one_fault("part truck : Vehicle { port x; }", "port x carries no type");
+    one_fault(
+        "part truck : Vehicle { port x; }",
+        "port \"x\" carries no type",
+    );
 }
 
 #[test]
 fn an_untyped_attribute_with_a_value_is_refused() {
     one_fault(
         "part truck : Vehicle { attribute w = 3.0[kg]; }",
-        "attribute w carries no type",
+        "attribute \"w\" carries no type",
     );
 }
 
 #[test]
 fn an_untyped_item_is_refused() {
-    one_fault("item cargo;", "item cargo carries no type");
+    one_fault("item cargo;", "item \"cargo\" carries no type");
 }
 
 #[test]
 fn an_untyped_action_is_refused_and_is_not_a_coverage_subject() {
-    one_fault("action move;", "action move carries no type");
+    one_fault("action move;", "action \"move\" carries no type");
 }
 
 #[test]
@@ -269,7 +272,7 @@ fn a_standard_library_type_in_the_list_passes() {
 fn a_standard_library_type_outside_the_list_is_refused() {
     one_fault(
         "attribute s : String = \"x\";",
-        "type String is not in the policy's list of types",
+        "type \"String\" is not in the policy's list of types",
     );
 }
 
@@ -379,7 +382,7 @@ fn a_typed_constraint_usage_satisfies_the_rule() {
 fn a_requirement_with_only_a_subject_is_refused() {
     refused(
         "requirement r : Need { subject v : Vehicle; } part t : Vehicle; satisfy r by t;",
-        "requirement r holds no constraint",
+        "requirement \"r\" holds no constraint",
     );
 }
 
@@ -390,7 +393,7 @@ fn a_nested_requirement_needs_its_own_constraint() {
          part t : Vehicle; satisfy outer, outer.inner by t;",
     );
     assert_eq!(faults.len(), 1, "{faults:?}");
-    assert!(faults[0].contains("requirement inner holds no constraint"));
+    assert!(faults[0].contains("requirement \"inner\" holds no constraint"));
 }
 
 #[test]
@@ -402,7 +405,7 @@ fn a_requirement_definition_in_the_library_needs_no_constraint() {
 fn a_requirement_with_only_documentation_is_refused() {
     refused(
         "requirement r : Need { doc /* words */ } part t : Vehicle; satisfy r by t;",
-        "requirement r holds no constraint",
+        "requirement \"r\" holds no constraint",
     );
 }
 
@@ -477,12 +480,12 @@ fn a_bare_literal_passes_when_units_are_not_needed() {
 
 #[test]
 fn an_upper_camel_usage_is_refused() {
-    one_fault("part Truck : Vehicle;", "name Truck is not lowerCamel");
+    one_fault("part Truck : Vehicle;", "name \"Truck\" is not lowerCamel");
 }
 
 #[test]
 fn a_lower_camel_package_is_refused() {
-    one_fault("package yard { }", "name yard is not UpperCamel");
+    one_fault("package yard { }", "name \"yard\" is not UpperCamel");
 }
 
 #[test]
@@ -512,7 +515,7 @@ fn a_library_definition_in_lower_camel_is_refused() {
         "package Fleet { }",
     );
     assert_eq!(faults.len(), 1, "{faults:?}");
-    assert!(faults[0].contains("name vehicle is not UpperCamel"));
+    assert!(faults[0].contains("name \"vehicle\" is not UpperCamel"));
 }
 
 #[test]
@@ -540,7 +543,7 @@ fn an_enum_value_is_a_usage_and_follows_the_usage_form() {
         "package Fleet { }",
     );
     assert_eq!(faults.len(), 1, "{faults:?}");
-    assert!(faults[0].contains("name Red is not lowerCamel"));
+    assert!(faults[0].contains("name \"Red\" is not lowerCamel"));
 }
 
 // ------------------------------------------------------------- coverage
@@ -573,7 +576,7 @@ fn a_satisfy_by_qualified_name_across_files_covers_the_requirement() {
 fn a_specialized_requirement_kind_is_a_subject() {
     one_fault(
         "requirement r : SafetyNeed { require constraint { true } }",
-        "r is not covered by a satisfy statement",
+        "\"r\" is not covered by any \"satisfy\" statement",
     );
 }
 
@@ -586,7 +589,7 @@ fn an_allocate_with_several_subjects_covers_each() {
 fn a_requirement_nested_in_a_part_is_a_subject() {
     one_fault(
         "part t : Vehicle { requirement r : Need { require constraint { true } } }",
-        "r is not covered by a satisfy statement",
+        "\"r\" is not covered by any \"satisfy\" statement",
     );
 }
 
@@ -602,7 +605,7 @@ fn a_satisfy_of_a_missing_name_leaves_the_requirement_uncovered() {
     );
     assert!(faults.iter().any(|f| f.contains("nope")), "{faults:?}");
     assert!(
-        faults.iter().any(|f| f.contains("r is not covered")),
+        faults.iter().any(|f| f.contains("\"r\" is not covered")),
         "{faults:?}"
     );
 }
@@ -714,7 +717,7 @@ fn a_verify_that_declares_a_usage_is_a_declaration() {
 fn a_satisfy_of_a_missing_name_is_an_unresolved_name() {
     refused(
         "part t : Vehicle; satisfy nope by t;",
-        "unresolved name nope",
+        "unresolved name \"nope\"",
     );
 }
 

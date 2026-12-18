@@ -230,24 +230,27 @@ package Decisions {
 
 ## Diagnostics
 
-Every fault is one `Diagnostic`: a stable code, a place, a message for people, and notes. A code names the class of fault and never changes meaning. A message may change. Tests and tools match on the code.
+Every fault is one `Diagnostic`: a stable code, a place, a message for people, and notes. A code names the class of fault and never changes meaning. A message may change. Tests and tools match on the code. Every message follows the wording contract in [docs/wording.md](docs/wording.md), checked at construction in a debug build.
 
 | Codes | Class | Examples |
 |---|---|---|
 | `L001` to `L005` | Lexer: an unclosed note, comment, string or quoted name, an unexpected character. | `L003 unclosed string` |
 | `S001` to `S008` | Syntax: an expected token, an unexpected token, a keyword as a name, an import without a visibility word, a metadata body that holds more than redefinitions, a `succession` without `first`, an unclosed block, an expression fault. | `S001 expected ";" or "{" after "A", found "part"` |
-| `N001` to `N006` | Names: an unknown namespace, a missing member, an unresolved name, an import that names nothing, a root package that shadows the standard library, a feature reached with `::` that the context cannot access. | `N002 ISQ has no member informationEntropy` |
-| `R001` to `R016` | Policy: one code per rule, in the order of the tables above. | `R003 part p has no type` |
+| `N001` to `N006` | Names: an unknown namespace, a missing member, an unresolved name, an import that names nothing, a root package that shadows the standard library, a feature reached with `::` that the context cannot access. | `N002 "ISQ" has no member "informationEntropy"` |
+| `R001` to `R016` | Policy: one code per rule, in the order of the tables above. | `R003 part "p" carries no type` |
 | `X001`, `X002` | Environment: a file that does not read, a policy that does not parse. | |
 
 Root causes are reported once, first, and the faults they cause point back at them:
 
 ```
-ch1/Greenhouse.sysml:126:41: [N001] namespace DS_Views is not defined in any file or library: 134 references
-  note: ch1/Model.sysml:3:37: also here: DS_Views::SymbolicViews::gv
+ch1/Greenhouse.sysml:126:41: [N001] namespace "DS_Views" is not defined in any file or library: 134 references
+  note: ch1/Model.sysml:3:37: also here: "DS_Views::SymbolicViews::gv"
   note: and 130 more
 imp.sysml:2:18: [N004] import names nothing: Nowhere
   note: imp.sysml:3:12: 3 references under Nowhere fail with it, the first is here
+imp.sysml:2:18: [N004] import "Nowhere" names nothing
+imp.sysml:3:12: [N003] unresolved name "Widget"
+  note: imp.sysml:2:18: maybe from this import, which names nothing: "Nowhere"
 brace.sysml:5:1: [S007] expected "}", found end of file
   note: brace.sysml:1:11: the "{" opens here
 ```

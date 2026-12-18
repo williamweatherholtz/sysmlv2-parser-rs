@@ -528,7 +528,7 @@ fn errors_name_the_position() {
     );
     assert_eq!(
         error("(a + b).metadata"),
-        "1:34: `.metadata` needs an element reference"
+        "1:34: \".metadata\" needs an element reference"
     );
     assert_eq!(parse("a.metadata.x"), "(chain (meta a) x)");
 }

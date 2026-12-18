@@ -1332,7 +1332,7 @@ pub fn check_names_with(
                         Code::RootShadowsStandard,
                         m.path.clone(),
                         r.span,
-                        format!("root package {n} shadows the standard library package"),
+                        format!("root package \"{n}\" shadows the standard library package"),
                     ));
                 }
             }
@@ -1593,7 +1593,7 @@ fn explain(ix: &Resolver, misses: &[&Miss]) -> Vec<Diagnostic> {
             Code::UnresolvedImport,
             b.path.clone(),
             b.name.span,
-            format!("import names nothing: {}", b.name.text()),
+            format!("import \"{}\" names nothing", b.name.text()),
         ));
     }
     let mut namespaces: Vec<(String, Vec<&Miss>)> = Vec::new();
@@ -1606,7 +1606,7 @@ fn explain(ix: &Resolver, misses: &[&Miss]) -> Vec<Diagnostic> {
                 m.path.clone(),
                 m.name.span,
                 format!(
-                    "{} reaches a nested feature with \"::\", use dot notation: only an enumeration value may be named that way",
+                    "\"{}\" reaches a nested feature with \"::\", use dot notation: only an enumeration value may be named that way",
                     m.name.text()
                 ),
             )),
@@ -1615,7 +1615,7 @@ fn explain(ix: &Resolver, misses: &[&Miss]) -> Vec<Diagnostic> {
                 m.path.clone(),
                 m.name.span,
                 format!(
-                    "{} names a definition, a statement target must be a usage",
+                    "\"{}\" names a definition, a statement target must be a usage",
                     m.name.text()
                 ),
             )),
@@ -1632,14 +1632,14 @@ fn explain(ix: &Resolver, misses: &[&Miss]) -> Vec<Diagnostic> {
                             Code::UnresolvedName,
                             m.path.clone(),
                             m.name.span,
-                            format!("unresolved name {}", m.name.text()),
+                            format!("unresolved name \"{}\"", m.name.text()),
                         );
                         if let Some(b) = broken_import_in_scope(ix, &broken, m) {
                             d = d.note(
                                 b.path.clone(),
                                 b.name.span,
                                 format!(
-                                    "maybe from this import, which names nothing: {}",
+                                    "maybe from this import, which names nothing: \"{}\"",
                                     b.name.text()
                                 ),
                             );
@@ -1651,7 +1651,7 @@ fn explain(ix: &Resolver, misses: &[&Miss]) -> Vec<Diagnostic> {
                     Code::NoSuchMember,
                     m.path.clone(),
                     m.name.span,
-                    format!("{prefix} has no member {missing}"),
+                    format!("\"{prefix}\" has no member \"{missing}\""),
                 )),
             },
         }
@@ -1699,7 +1699,7 @@ fn namespace_faults(
             first.path.clone(),
             first.name.span,
             format!(
-                "namespace {ns} is not defined in any file or library: {n} reference{}",
+                "namespace \"{ns}\" is not defined in any file or library: {n} reference{}",
                 if n == 1 { "" } else { "s" }
             ),
         );
@@ -1711,7 +1711,7 @@ fn namespace_faults(
                 b.path.clone(),
                 b.name.span,
                 format!(
-                    "imported here, and the import names nothing: {}",
+                    "imported here, and the import names nothing: \"{}\"",
                     b.name.text()
                 ),
             );
@@ -1720,7 +1720,7 @@ fn namespace_faults(
             d = d.note(
                 extra.path.clone(),
                 extra.name.span,
-                format!("also here: {}", extra.name.text()),
+                format!("also here: \"{}\"", extra.name.text()),
             );
         }
         if n > 4 {
