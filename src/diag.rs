@@ -4,6 +4,9 @@
 //!
 //! A code names the class of fault. Tests and tools match on the code. The
 //! message is for people and may change. The code never changes meaning.
+//!
+//! `Display` is the compact form: one line, then one `note:` line each.
+//! `crate::render::render` shows the source lines with labels under them.
 
 use crate::ast::Span;
 use std::fmt;
@@ -256,6 +259,17 @@ impl Diagnostic {
     pub fn place(&self) -> String {
         place(&self.path, self.span)
     }
+
+    /// The first line of either form: `place: [CODE] message`.
+    #[must_use]
+    pub fn headline(&self) -> String {
+        let p = self.place();
+        if p.is_empty() {
+            format!("[{}] {}", self.code.id(), self.message)
+        } else {
+            format!("{p}: [{}] {}", self.code.id(), self.message)
+        }
+    }
 }
 
 fn place(path: &str, span: Option<Span>) -> String {
@@ -268,12 +282,7 @@ fn place(path: &str, span: Option<Span>) -> String {
 
 impl fmt::Display for Diagnostic {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let p = self.place();
-        if p.is_empty() {
-            write!(f, "[{}] {}", self.code.id(), self.message)?;
-        } else {
-            write!(f, "{p}: [{}] {}", self.code.id(), self.message)?;
-        }
+        f.write_str(&self.headline())?;
         for n in &self.notes {
             let np = place(&n.path, n.span);
             if np.is_empty() {
@@ -297,10 +306,10 @@ mod tests {
         let d = Diagnostic::at(
             Code::UnclosedBlock,
             "m.sysml",
-            Span { line: 5, col: 1 },
+            Span::point(5, 1),
             "expected \"}\", found end of file",
         )
-        .note("m.sysml", Span { line: 2, col: 14 }, "the block opens here");
+        .note("m.sysml", Span::range(2, 14, 2, 15), "the block opens here");
         assert_eq!(
             d.to_string(),
             "m.sysml:5:1: [S007] expected \"}\", found end of file\n  note: m.sysml:2:14: the block opens here"

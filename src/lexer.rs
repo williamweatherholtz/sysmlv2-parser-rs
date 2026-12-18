@@ -36,7 +36,7 @@ pub enum Tok {
 pub struct Token {
     /// The token.
     pub tok: Tok,
-    /// Where it starts.
+    /// Where it is: from its first character to one past its last.
     pub span: Span,
 }
 
@@ -45,7 +45,7 @@ pub struct Token {
 pub struct LexError {
     /// The class of fault.
     pub code: Code,
-    /// Where the fault is.
+    /// The character the fault is at.
     pub span: Span,
     /// What is wrong.
     pub message: String,
@@ -75,11 +75,14 @@ impl Cursor<'_> {
         self.chars.get(self.pos.i).copied()
     }
 
+    /// The current position as a point.
     fn span(&self) -> Span {
-        Span {
-            line: self.pos.line,
-            col: self.pos.col,
-        }
+        Span::point(self.pos.line, self.pos.col)
+    }
+
+    /// The span from `start` to the current position.
+    fn since(&self, start: Span) -> Span {
+        start.to(self.span())
     }
 
     /// Consume the current character. Does nothing at the end.
@@ -140,6 +143,11 @@ impl Cursor<'_> {
     }
 }
 
+/// The one-character span at `p`.
+const fn one_char(p: Span) -> Span {
+    Span::range(p.line, p.col, p.line, p.col.saturating_add(1))
+}
+
 /// Split a source text into tokens. The last token is always `Tok::Eof`.
 pub fn lex(src: &str) -> Result<Vec<Token>, LexError> {
     let chars: Vec<char> = src.chars().collect();
@@ -163,7 +171,7 @@ pub fn lex(src: &str) -> Result<Vec<Token>, LexError> {
             if cur.skip_through_pair('*', '/').is_none() {
                 return Err(LexError {
                     code: Code::UnclosedNote,
-                    span,
+                    span: one_char(span),
                     message: "multiline note is not closed".into(),
                 });
             }
@@ -181,7 +189,7 @@ pub fn lex(src: &str) -> Result<Vec<Token>, LexError> {
             if cur.skip_through_pair('*', '/').is_none() {
                 return Err(LexError {
                     code: Code::UnclosedComment,
-                    span,
+                    span: one_char(span),
                     message: "block comment is not closed".into(),
                 });
             }
@@ -192,7 +200,7 @@ pub fn lex(src: &str) -> Result<Vec<Token>, LexError> {
                 .collect();
             out.push(Token {
                 tok: Tok::Block(text),
-                span,
+                span: cur.since(span),
             });
             continue;
         }
@@ -202,7 +210,7 @@ pub fn lex(src: &str) -> Result<Vec<Token>, LexError> {
             let Some(e) = string_close(&chars, cur.pos.i) else {
                 return Err(LexError {
                     code: Code::UnclosedString,
-                    span,
+                    span: one_char(span),
                     message: "string is not closed".into(),
                 });
             };
@@ -210,7 +218,7 @@ pub fn lex(src: &str) -> Result<Vec<Token>, LexError> {
             cur.advance();
             out.push(Token {
                 tok: Tok::Str(s),
-                span,
+                span: cur.since(span),
             });
             continue;
         }
@@ -220,7 +228,7 @@ pub fn lex(src: &str) -> Result<Vec<Token>, LexError> {
             let Some(e) = quoted_close(&chars, cur.pos.i) else {
                 return Err(LexError {
                     code: Code::UnclosedQuotedName,
-                    span,
+                    span: one_char(span),
                     message: "quoted name is not closed".into(),
                 });
             };
@@ -228,7 +236,7 @@ pub fn lex(src: &str) -> Result<Vec<Token>, LexError> {
             cur.advance();
             out.push(Token {
                 tok: Tok::Quoted(s),
-                span,
+                span: cur.since(span),
             });
             continue;
         }
@@ -237,7 +245,7 @@ pub fn lex(src: &str) -> Result<Vec<Token>, LexError> {
             let s = cur.take_while(|c| c.is_alphanumeric() || c == '_');
             out.push(Token {
                 tok: Tok::Ident(s),
-                span,
+                span: cur.since(span),
             });
             continue;
         }
@@ -270,7 +278,7 @@ pub fn lex(src: &str) -> Result<Vec<Token>, LexError> {
             }
             out.push(Token {
                 tok: Tok::Number(s),
-                span,
+                span: cur.since(span),
             });
             continue;
         }
@@ -280,13 +288,13 @@ pub fn lex(src: &str) -> Result<Vec<Token>, LexError> {
                 cur.advance_n(p.chars().count());
                 out.push(Token {
                     tok: Tok::Punct(p),
-                    span,
+                    span: cur.since(span),
                 });
             }
             None => {
                 return Err(LexError {
                     code: Code::UnexpectedChar,
-                    span,
+                    span: one_char(span),
                     message: format!("unexpected character {c:?}"),
                 });
             }

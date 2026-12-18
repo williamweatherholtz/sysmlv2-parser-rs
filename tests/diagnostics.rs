@@ -40,8 +40,14 @@ fn resolve(files: &[(&str, &str)]) -> Vec<Diagnostic> {
     scanml::resolve::check_scoped(&models, n)
 }
 
+/// A point: a missing token is reported where it belongs, with no width.
 fn at(line: usize, col: usize) -> Option<Span> {
-    Some(Span { line, col })
+    Some(Span::point(line, col))
+}
+
+/// A range on one line, from `col` up to but not including `end_col`.
+fn range(line: usize, col: usize, end_col: usize) -> Option<Span> {
+    Some(Span::range(line, col, line, end_col))
 }
 
 // ---- lexer codes
@@ -96,7 +102,7 @@ fn an_unclosed_block_points_at_its_open() {
     assert_eq!(e.code, Code::UnclosedBlock);
     assert_eq!(e.span, at(5, 1));
     assert_eq!(e.notes.len(), 1);
-    assert_eq!(e.notes[0].span, at(1, 11));
+    assert_eq!(e.notes[0].span, range(1, 11, 12));
     assert_eq!(e.notes[0].text, "the \"{\" opens here");
 }
 
@@ -104,11 +110,11 @@ fn an_unclosed_block_points_at_its_open() {
 fn an_unclosed_paren_in_an_expression_points_at_its_open() {
     let e = parse_fault("package P { attribute x = f(1, 2; }");
     assert_eq!(e.code, Code::UnclosedBlock);
-    assert_eq!(e.span, at(1, 33));
-    assert_eq!(e.notes[0].span, at(1, 28));
+    assert_eq!(e.span, range(1, 33, 34));
+    assert_eq!(e.notes[0].span, range(1, 28, 29));
     let e = parse_fault("package P { attribute x = (1 + 2; }");
     assert_eq!(e.code, Code::UnclosedBlock);
-    assert_eq!(e.notes[0].span, at(1, 27));
+    assert_eq!(e.notes[0].span, range(1, 27, 28));
     // A wrong token inside the parens is a syntax fault, not an unclosed one.
     let e = parse_fault("package P { attribute x = (1 + 2 3); }");
     assert_eq!(e.code, Code::ExpressionSyntax);
@@ -119,7 +125,7 @@ fn an_unclosed_multiplicity_points_at_its_open() {
     let e = parse_fault("package P { part a : A[1; }");
     assert_eq!(e.code, Code::UnclosedBlock);
     assert_eq!(e.span, at(1, 28));
-    assert_eq!(e.notes[0].span, at(1, 23));
+    assert_eq!(e.notes[0].span, range(1, 23, 24));
 }
 
 #[test]
@@ -177,11 +183,11 @@ fn an_unknown_namespace_is_reported_once_with_the_count() {
         d.message,
         "namespace Nowhere is not defined in any file or library: 3 references"
     );
-    assert_eq!(d.span, at(1, 22));
+    assert_eq!(d.span, range(1, 22, 32));
     // The other two references are notes.
     assert_eq!(d.notes.len(), 2);
-    assert_eq!(d.notes[0].span, at(1, 43));
-    assert_eq!(d.notes[1].span, at(1, 69));
+    assert_eq!(d.notes[0].span, range(1, 43, 58));
+    assert_eq!(d.notes[1].span, range(1, 69, 79));
 }
 
 #[test]

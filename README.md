@@ -29,7 +29,7 @@ A pre-commit hook is two lines:
 exec scanml check --staged
 ```
 
-Faults print as `path:line:col: [CODE] message`, each with notes that point at the root cause when it lies elsewhere. The exit code is 1 on a fault, 2 on a bad invocation. See [Diagnostics](#diagnostics).
+A fault prints with the source line it names and a label under the span, and `--short` prints the one-line form `path:line:col: [CODE] message`. Notes point at the root cause when it lies elsewhere. The exit code is 1 on a fault, 2 on a bad invocation. See [Diagnostics](#diagnostics).
 
 ## What `check` enforces
 
@@ -240,7 +240,20 @@ Every fault is one `Diagnostic`: a stable code, a place, a message for people, a
 | `R001` to `R016` | Policy: one code per rule, in the order of the tables above. | `R003 part p has no type` |
 | `X001`, `X002` | Environment: a file that does not read, a policy that does not parse. | |
 
-Root causes are reported once, first, and the faults they cause point back at them:
+A place is a span: a start line and column and an end, both from 1, the end one past the last character. A token, a name as written, and the header of an element from its first prefix word through its name each carry their span. A fault marks the smallest span that shows it: a typing fault the type name, an unresolved import the imported path, a policy fault the element name, a missing token the point right after the token it belongs to.
+
+`scanml` prints each fault around the user's own code. The header line names the place and the code. The source line of every place the fault names follows, with carets under the primary span and the message, and dashes under each note and its text, in source order. A note in another file gets its own excerpt after a `::: path` line. A tab counts as one column.
+
+```
+imp.sysml:3:12: [N003] unresolved name Widget
+  |
+2 |   private import Nowhere::*;
+  |                  ------- maybe from this import, which names nothing: Nowhere
+3 |   part a : Widget;
+  |            ^^^^^^ unresolved name Widget
+```
+
+`--short` on `parse`, `resolve` and `check` prints the compact form, one line and one `note:` line each. Root causes are reported once, first, and the faults they cause point back at them:
 
 ```
 ch1/Greenhouse.sysml:126:41: [N001] namespace DS_Views is not defined in any file or library: 134 references
@@ -253,7 +266,7 @@ brace.sysml:5:1: [S007] expected "}", found end of file
   note: brace.sysml:1:11: the "{" opens here
 ```
 
-A missing `;` is reported right after the token it belongs to, not at the next member. An unclosed `{`, `(` or `[` notes its open.
+In the library, `Diagnostic` prints the compact form with `Display`, and `scanml::render` gives the rendered form from a closure that returns a file's text by its path. A missing `;` is reported right after the token it belongs to, not at the next member. An unclosed `{`, `(` or `[` notes its open. Proof: `tests/render.rs`, one exact rendering per class.
 
 Under `[report] stop = "never"`, the default, the parser recovers from a syntax fault at the next member: it skips to the `;` that ends the member or to the `}` that closes its owner, and a bracketed group is skipped whole. A fault that leaves the member readable is reported and the member still counts: a bare `import`, a keyword as a name, a `succession` without `first`. So the names such a member brings are not follow-on faults. A lexer fault ends the file. Every stage then runs on what parsed, and one run reports the syntax, name and policy faults together. The summary line counts by code: `80 fault(s): 8 N005, 72 N003 in 16 files, after 42 syntax fault(s)`. Proof: `a_recovering_parse_reports_every_fault_and_keeps_the_rest`, `recovery_skips_a_whole_body_and_a_bracketed_group`, `recovery_across_a_stray_closing_brace_at_the_top_level`, `a_recovering_parse_keeps_a_bare_import_a_keyword_name_and_a_bare_succession`, `a_lexer_fault_ends_the_file`. The corpus test parses every file in both modes and demands the same result.
 

@@ -12,6 +12,7 @@ pub mod gate;
 pub mod lexer;
 pub mod parser;
 pub mod policy;
+pub mod render;
 pub mod resolve;
 pub mod stdlib;
 #[rustfmt::skip]
@@ -21,3 +22,4 @@ mod stdlib_files;
 pub use ast::{Element, Model, QName, Span};
 pub use diag::{Code, Diagnostic, Note, Rule};
 pub use parser::{parse_file, parse_file_all};
+pub use render::render;

@@ -4,13 +4,63 @@
 
 use crate::expr::Expr;
 
-/// A position in a file: line and column, both from 1.
+/// A range in a file. `line` and `col` are the start, both from 1. The end
+/// is exclusive: `end_col` is the column one past the last character on
+/// `end_line`. A point has its end equal to its start. A tab counts as one
+/// column.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Span {
-    /// Line, from 1.
+    /// Line of the start, from 1.
     pub line: usize,
-    /// Column, from 1.
+    /// Column of the start, from 1.
     pub col: usize,
+    /// Line of the end.
+    pub end_line: usize,
+    /// Column one past the last character.
+    pub end_col: usize,
+}
+
+impl Span {
+    /// A span with no width at `line`, `col`.
+    #[must_use]
+    pub const fn point(line: usize, col: usize) -> Self {
+        Span {
+            line,
+            col,
+            end_line: line,
+            end_col: col,
+        }
+    }
+
+    /// A span from `line`, `col` up to but not including `end_line`,
+    /// `end_col`.
+    #[must_use]
+    pub const fn range(line: usize, col: usize, end_line: usize, end_col: usize) -> Self {
+        Span {
+            line,
+            col,
+            end_line,
+            end_col,
+        }
+    }
+
+    /// The span from the start of `self` to the end of `end`.
+    #[must_use]
+    pub const fn to(self, end: Span) -> Self {
+        Span::range(self.line, self.col, end.end_line, end.end_col)
+    }
+
+    /// The point where the span ends.
+    #[must_use]
+    pub const fn end(self) -> Self {
+        Span::point(self.end_line, self.end_col)
+    }
+
+    /// Whether the span has no width.
+    #[must_use]
+    pub const fn is_point(self) -> bool {
+        self.line == self.end_line && self.col == self.end_col
+    }
 }
 
 /// A qualified name as written: `A::B::C`.
@@ -21,7 +71,7 @@ pub struct QName {
     /// The feature chain after the name: the segments between `.`, as in
     /// `vehicle.engine.port`. Empty for a plain name.
     pub chain: Vec<String>,
-    /// Where the name starts.
+    /// The name as written, parts and chain.
     pub span: Span,
 }
 
@@ -104,8 +154,10 @@ pub struct Element {
     /// An action shorthand word after the name, such as `send` in
     /// `action snd send ...`, which types the action by a library action.
     pub shorthand: Option<String>,
-    /// Where the element starts.
+    /// The header: from the first prefix or kind word through the name.
     pub span: Span,
+    /// The declared name as written, when there is one.
+    pub name_span: Option<Span>,
     /// Every name the element refers to.
     pub refs: Vec<Reference>,
     /// Owned members, in order.
@@ -132,6 +184,7 @@ impl Element {
             short_name: None,
             shorthand: None,
             span,
+            name_span: None,
             refs: Vec::new(),
             members: Vec::new(),
             has_body: false,
@@ -169,4 +222,26 @@ pub struct Model {
     pub path: String,
     /// The top-level elements.
     pub roots: Vec<Element>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Span;
+
+    #[test]
+    fn a_point_has_no_width() {
+        let p = Span::point(3, 7);
+        assert_eq!((p.end_line, p.end_col), (3, 7));
+        assert!(p.is_point());
+    }
+
+    #[test]
+    fn a_range_keeps_both_ends_and_joins_to_a_later_end() {
+        let a = Span::range(1, 5, 1, 9);
+        let b = Span::range(2, 1, 2, 4);
+        assert!(!a.is_point());
+        assert_eq!(a.to(b), Span::range(1, 5, 2, 4));
+        assert_eq!(a.end(), Span::point(1, 9));
+        assert_eq!((a.line, a.col), (1, 5));
+    }
 }

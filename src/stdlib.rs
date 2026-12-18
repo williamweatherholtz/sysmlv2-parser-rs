@@ -101,6 +101,14 @@ pub fn load(needed: &HashSet<String>) -> Result<Vec<Model>, String> {
     Ok(models)
 }
 
+/// The text of an embedded library file by the path its model carries,
+/// `stdlib/<path>`.
+#[must_use]
+pub fn text(path: &str) -> Option<&'static str> {
+    let p = path.strip_prefix("stdlib/")?;
+    FILES.iter().find(|(_, q, _)| *q == p).map(|(_, _, t)| *t)
+}
+
 /// Every library file, parsed.
 pub fn load_all() -> Result<Vec<Model>, String> {
     load(&FILES.iter().map(|(r, _, _)| (*r).to_string()).collect())

@@ -404,7 +404,7 @@ impl Resolver {
                     specializations.push(QName {
                         parts: vec![n.clone()],
                         chain: Vec::new(),
-                        span: el.span,
+                        span: el.name_span.unwrap_or(el.span),
                     });
                 }
             }
@@ -415,7 +415,7 @@ impl Resolver {
                     specializations.push(QName {
                         parts: vec![n.clone()],
                         chain: Vec::new(),
-                        span: el.span,
+                        span: el.name_span.unwrap_or(el.span),
                     });
                 }
             }
@@ -1279,7 +1279,7 @@ pub fn check_names_with(
                     out.push(Diagnostic::at(
                         Code::RootShadowsStandard,
                         m.path.clone(),
-                        r.span,
+                        r.name_span.unwrap_or(r.span),
                         format!("root package {n} shadows the standard library package"),
                     ));
                 }
@@ -1405,7 +1405,7 @@ pub fn check_names_with(
                 let q = QName {
                     parts: vec![n.clone()],
                     chain: Vec::new(),
-                    span: el.span,
+                    span: el.name_span.unwrap_or(el.span),
                 };
                 if !ix.redefinition_resolves(scope, own, true, &q) {
                     misses.push(Miss {

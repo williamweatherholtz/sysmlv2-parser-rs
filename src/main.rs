@@ -1,10 +1,47 @@
 //! The `scanml` command: `parse` prints the tree of a file, `check` runs the
-//! gate of a repository under its policy.
+//! gate of a repository under its policy. A fault prints with its source
+//! lines and labels. `--short` prints the compact one-line form.
 
 use scanml::ast::{Element, Kind};
-use scanml::gate;
+use scanml::gate::{self, Source};
+use scanml::Diagnostic;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+
+/// Print every fault, rendered with its source lines, or compact under
+/// `--short`. `texts` holds the source of each file by its path.
+fn report(faults: &[Diagnostic], short: bool, texts: &HashMap<String, String>) {
+    for f in faults {
+        if short {
+            eprintln!("{f}");
+        } else {
+            let text = |p: &str| {
+                texts
+                    .get(p)
+                    .cloned()
+                    .or_else(|| scanml::stdlib::text(p).map(str::to_string))
+            };
+            eprintln!("{}", scanml::render(f, text));
+        }
+    }
+}
+
+fn texts_of(sources: &[Source]) -> HashMap<String, String> {
+    sources
+        .iter()
+        .map(|s| (s.path.clone(), s.text.clone()))
+        .collect()
+}
+
+/// Take `--short` out of the arguments and say whether it was there.
+fn take_short(args: &[String]) -> (bool, Vec<String>) {
+    let short = args.iter().any(|a| a == "--short");
+    (
+        short,
+        args.iter().filter(|a| *a != "--short").cloned().collect(),
+    )
+}
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -18,16 +55,17 @@ fn main() -> ExitCode {
         Some("resolve") => resolve(args.get(1..).unwrap_or(&[])),
         _ => {
             eprintln!(
-                "usage:\n  scanml parse <file.sysml>...\n  scanml resolve [--no-stdlib] [--no-redefinitions] <file or dir>...\n  scanml check [--staged] [--root <dir>] [--policy <file>]\n  scanml version"
+                "usage:\n  scanml parse [--short] <file.sysml>...\n  scanml resolve [--short] [--no-stdlib] [--no-redefinitions] <file or dir>...\n  scanml check [--short] [--staged] [--root <dir>] [--policy <file>]\n  scanml version\n\n  --short prints each fault as one line, without its source lines"
             );
             ExitCode::from(2)
         }
     }
 }
 
-fn parse(files: &[String]) -> ExitCode {
+fn parse(args: &[String]) -> ExitCode {
+    let (short, files) = take_short(args);
     let mut code = ExitCode::SUCCESS;
-    for f in files {
+    for f in &files {
         let text = match std::fs::read_to_string(f) {
             Ok(t) => t,
             Err(e) => {
@@ -40,9 +78,8 @@ fn parse(files: &[String]) -> ExitCode {
         for r in &m.roots {
             print_tree(r, 0);
         }
-        for e in &faults {
-            eprintln!("{e}");
-        }
+        let texts = HashMap::from([(f.clone(), text)]);
+        report(&faults, short, &texts);
         if !faults.is_empty() {
             eprintln!("{}", summary(&faults));
             code = ExitCode::FAILURE;
@@ -102,6 +139,7 @@ fn print_tree(e: &Element, depth: usize) {
 }
 
 fn check(args: &[String]) -> ExitCode {
+    let (short, args) = take_short(args);
     let mut staged = false;
     let mut root: Option<PathBuf> = None;
     let mut policy_path: Option<PathBuf> = None;
@@ -168,9 +206,7 @@ fn check(args: &[String]) -> ExitCode {
         println!("ok: {} files", sources.len());
         ExitCode::SUCCESS
     } else {
-        for f in &faults {
-            eprintln!("{f}");
-        }
+        report(&faults, short, &texts_of(&sources));
         eprintln!("{}", summary(&faults));
         ExitCode::FAILURE
     }
@@ -179,6 +215,7 @@ fn check(args: &[String]) -> ExitCode {
 /// Parse every file under the paths, as one model set, and print every name
 /// that resolves to nothing.
 fn resolve(args: &[String]) -> ExitCode {
+    let (short, args) = take_short(args);
     let root = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let with_stdlib = !args.iter().any(|a| a == "--no-stdlib");
     let redefinitions = !args.iter().any(|a| a == "--no-redefinitions");
@@ -197,11 +234,10 @@ fn resolve(args: &[String]) -> ExitCode {
     let mut models = Vec::new();
     let mut code = ExitCode::SUCCESS;
     let mut parse_faults = 0usize;
+    let texts = texts_of(&sources);
     for s in &sources {
         let (m, faults) = scanml::parse_file_all(&s.path, &s.text);
-        for e in &faults {
-            eprintln!("{e}");
-        }
+        report(&faults, short, &texts);
         parse_faults = parse_faults.saturating_add(faults.len());
         models.push(m);
     }
@@ -219,9 +255,7 @@ fn resolve(args: &[String]) -> ExitCode {
         }
     }
     let unresolved = scanml::resolve::check_names_with(&models, n, true, redefinitions);
-    for u in &unresolved {
-        eprintln!("{u}");
-    }
+    report(&unresolved, short, &texts);
     if unresolved.is_empty() {
         if parse_faults == 0 {
             println!("ok: {n} files");
@@ -244,7 +278,7 @@ fn resolve(args: &[String]) -> ExitCode {
 }
 
 /// `N fault(s): 3 N001, 1 S007`, codes in the order first seen.
-fn summary(faults: &[scanml::Diagnostic]) -> String {
+fn summary(faults: &[Diagnostic]) -> String {
     let mut counts: Vec<(String, usize)> = Vec::new();
     for f in faults {
         let id = f.code.id();
