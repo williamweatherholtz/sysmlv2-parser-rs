@@ -448,7 +448,7 @@ fn a_specialization_of_a_listed_type_passes() {
 fn a_ref_usage_is_refused() {
     one_fault(
         "package Fleet { private import Kinds::*; part truck : Vehicle; ref part other : Vehicle; }",
-        "a ref usage is not allowed",
+        "ref usage \"other\" is not allowed in content",
     );
 }
 
@@ -459,7 +459,7 @@ fn an_import_of_content_is_refused() {
     );
     assert_eq!(faults.len(), 1, "{faults:?}");
     assert!(
-        faults[0].contains("an import in content names a library package"),
+        faults[0].contains("import \"Fleet\" names no library package"),
         "{faults:?}"
     );
 }

@@ -62,7 +62,7 @@ fn a_misspelt_type_is_one_fault_for_the_members_and_chains_under_it() {
     let text = "package A {\n  attribute def R;\n  part def D {\n    attribute v : R;\n    part sub : D;\n  }\n  part a : Dx {\n    part p : D;\n    attribute w :>> v;\n    part r : D;\n    attribute y : R = p.v;\n    attribute z : R = sub.v;\n    connect p to r;\n  }\n  part b : D;\n  connect a.p to b;\n  connect a.sub to b;\n  connect a.p.sub to b.sub;\n  attribute t : R = a.v;\n}\n";
     let out = resolve(&[("m.sysml", text)]);
     assert_eq!(codes(&out), ["N003"], "{out:?}");
-    assert_eq!(out[0].message, "unresolved name Dx");
+    assert_eq!(out[0].message, "unresolved name \"Dx\"");
 }
 
 #[test]
@@ -80,7 +80,7 @@ fn an_import_of_one_name_hides_that_name_only() {
     let text = "package A { private import Nope::Thing; part a : Thing; part b : Other; }";
     let out = resolve(&[("m.sysml", text)]);
     assert_eq!(codes(&out), ["N004", "N003"], "{out:?}");
-    assert_eq!(out[1].message, "unresolved name Other");
+    assert_eq!(out[1].message, "unresolved name \"Other\"");
 }
 
 #[test]
@@ -159,7 +159,7 @@ fn an_independent_fault_beside_a_poisoned_element_is_still_reported() {
     let text = "package A {\n  part def D;\n  part b : D\n  part c : D;\n  part d : Dz;\n}\n";
     let out = resolve(&[("m.sysml", text)]);
     assert_eq!(codes(&out), ["S001", "N003"], "{out:?}");
-    assert_eq!(out[1].message, "unresolved name Dz");
+    assert_eq!(out[1].message, "unresolved name \"Dz\"");
 }
 
 #[test]
@@ -179,5 +179,5 @@ fn a_partial_member_keeps_its_name_and_the_skipped_run_keeps_its_names() {
     assert_eq!(a.lost, ["c"]);
     let out = resolve(&[("m.sysml", text)]);
     assert_eq!(codes(&out), ["S001", "N003"], "{out:?}");
-    assert_eq!(out[1].message, "unresolved name zz");
+    assert_eq!(out[1].message, "unresolved name \"zz\"");
 }

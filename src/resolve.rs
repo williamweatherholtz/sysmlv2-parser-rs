@@ -5,7 +5,7 @@
 //! another.
 
 use crate::ast::{Element, Kind, Model, QName, RefRole};
-use crate::diag::{Code, Diagnostic};
+use crate::diag::{Applicability, Code, Diagnostic};
 use crate::expr::{Arg, ArrowArg, Body, Expr};
 use crate::stdlib;
 use std::cell::{Cell, RefCell};
@@ -563,6 +563,85 @@ impl Resolver {
         match from {
             Some(s) => self.lookup_from(s, &name.parts, 0),
             None => self.under_root(first, name.parts.get(1..).unwrap_or(&[])),
+        }
+    }
+
+    /// The names a plain name at a scope may resolve to: the members of the
+    /// scope and of each scope that owns it, what they import and inherit,
+    /// then the root packages. For the near-name help.
+    #[must_use]
+    pub fn names_in_scope(&self, from: Option<usize>) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut seen = HashSet::new();
+        let mut s = from;
+        while let Some(id) = s {
+            self.visible_members(id, &mut out, &mut seen, 0);
+            s = self.parent_of(id);
+        }
+        for r in self.roots.keys() {
+            if seen.insert(r.clone()) {
+                out.push(r.clone());
+            }
+        }
+        out
+    }
+
+    /// The names a member of a scope may have: owned, imported by name or
+    /// with `::*`, aliased, or inherited. For the near-name help.
+    #[must_use]
+    pub fn member_names(&self, id: usize) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut seen = HashSet::new();
+        self.visible_members(id, &mut out, &mut seen, 0);
+        out
+    }
+
+    fn visible_members(
+        &self,
+        id: usize,
+        out: &mut Vec<String>,
+        seen: &mut HashSet<String>,
+        depth: usize,
+    ) {
+        if depth > 8 {
+            return;
+        }
+        let Some(scope) = self.scopes.get(id) else {
+            return;
+        };
+        let mut add = |n: &String, out: &mut Vec<String>| {
+            if seen.insert(n.clone()) {
+                out.push(n.clone());
+            }
+        };
+        for n in scope.members.keys() {
+            add(n, out);
+        }
+        for imp in &scope.imports {
+            if let Some(alias) = imp.scope.strip_prefix("alias:") {
+                add(&alias.to_string(), out);
+                continue;
+            }
+            match imp.scope.as_str() {
+                "" => {
+                    if let Some(n) = imp.target.last() {
+                        add(n, out);
+                    }
+                }
+                "*" | "**" => {
+                    for t in self.import_targets(id, &imp.target) {
+                        if let Some(ts) = self.scopes.get(t) {
+                            for n in ts.members.keys() {
+                                add(n, out);
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        for b in self.base_scopes(id) {
+            self.visible_members(b, out, seen, depth.saturating_add(1));
         }
     }
 
@@ -1589,27 +1668,37 @@ fn explain(ix: &Resolver, misses: &[&Miss]) -> Vec<Diagnostic> {
         .copied()
         .collect();
     for b in &broken {
-        out.push(Diagnostic::at(
+        let d = Diagnostic::at(
             Code::UnresolvedImport,
             b.path.clone(),
             b.name.span,
             format!("import \"{}\" names nothing", b.name.text()),
-        ));
+        );
+        out.push(with_near_name(ix, b, d));
     }
     let mut namespaces: Vec<(String, Vec<&Miss>)> = Vec::new();
     let mut rest: Vec<Diagnostic> = Vec::new();
     for &m in misses {
         match m.role {
             MissRole::Import => {}
-            MissRole::Inaccessible => rest.push(Diagnostic::at(
-                Code::NotAccessible,
-                m.path.clone(),
-                m.name.span,
-                format!(
-                    "\"{}\" reaches a nested feature with \"::\", use dot notation: only an enumeration value may be named that way",
-                    m.name.text()
-                ),
-            )),
+            MissRole::Inaccessible => {
+                let d = Diagnostic::at(
+                    Code::NotAccessible,
+                    m.path.clone(),
+                    m.name.span,
+                    format!(
+                        "\"{}\" reaches a nested feature with \"::\", only an enumeration value may be named that way",
+                        m.name.text()
+                    ),
+                );
+                let text = "use dot notation to reach the feature through the usage";
+                rest.push(match dotted(ix, m) {
+                    Some(fixed) => {
+                        d.suggest(m.name.span, text, fixed, Applicability::MaybeIncorrect)
+                    }
+                    None => d.help(m.path.clone(), m.name.span, text),
+                });
+            }
             MissRole::TargetIsDefinition => rest.push(Diagnostic::at(
                 Code::UnresolvedName,
                 m.path.clone(),
@@ -1644,15 +1733,18 @@ fn explain(ix: &Resolver, misses: &[&Miss]) -> Vec<Diagnostic> {
                                 ),
                             );
                         }
-                        rest.push(d);
+                        rest.push(near_in_scope(ix, m, d));
                     }
                 }
-                Prefix::Some(prefix, missing) => rest.push(Diagnostic::at(
-                    Code::NoSuchMember,
-                    m.path.clone(),
-                    m.name.span,
-                    format!("\"{prefix}\" has no member \"{missing}\""),
-                )),
+                Prefix::Some(prefix, missing, id) => {
+                    let d = Diagnostic::at(
+                        Code::NoSuchMember,
+                        m.path.clone(),
+                        m.name.span,
+                        format!("\"{prefix}\" has no member \"{missing}\""),
+                    );
+                    rest.push(near_member(ix, m, d, &prefix, &missing, id));
+                }
             },
         }
     }
@@ -1734,8 +1826,9 @@ fn namespace_faults(
 enum Prefix {
     /// Not even the first segment resolves.
     None,
-    /// `(prefix as written, the segment that is not its member)`.
-    Some(String, String),
+    /// `(prefix as written, the segment that is not its member, the id of
+    /// the prefix when it is a model element)`.
+    Some(String, String, Option<usize>),
 }
 
 fn longest_prefix(ix: &Resolver, m: &Miss) -> Prefix {
@@ -1751,7 +1844,8 @@ fn longest_prefix(ix: &Resolver, m: &Miss) -> Prefix {
         };
         if m.from.iter().any(|f| ix.resolves(*f, &q)) {
             let missing = parts.get(k).cloned().unwrap_or_default();
-            return Prefix::Some(q.text(), missing);
+            let id = m.from.iter().find_map(|f| ix.resolve(*f, &q));
+            return Prefix::Some(q.text(), missing, id);
         }
         k = k.saturating_sub(1);
     }
@@ -1766,7 +1860,8 @@ fn longest_prefix(ix: &Resolver, m: &Miss) -> Prefix {
             };
             if m.from.iter().any(|f| ix.feature_resolves(*f, &q)) {
                 let missing = chain.get(c).cloned().unwrap_or_default();
-                return Prefix::Some(q.text(), missing);
+                let id = m.from.iter().find_map(|f| ix.feature(*f, &q));
+                return Prefix::Some(q.text(), missing, id);
             }
             if c == 0 {
                 break;
@@ -1790,6 +1885,150 @@ fn broken_import_in_scope<'a>(ix: &Resolver, broken: &[&'a Miss], m: &Miss) -> O
         s = ix.parent_of(id);
     }
     None
+}
+
+/// The near-name help for a miss, by where it fails: a plain name against
+/// the names in scope, a member against the members of its prefix.
+fn with_near_name(ix: &Resolver, m: &Miss, d: Diagnostic) -> Diagnostic {
+    match longest_prefix(ix, m) {
+        Prefix::None => near_in_scope(ix, m, d),
+        Prefix::Some(prefix, missing, id) => near_member(ix, m, d, &prefix, &missing, id),
+    }
+}
+
+/// A help that names a similar name in scope, when there is one.
+fn near_in_scope(ix: &Resolver, m: &Miss, d: Diagnostic) -> Diagnostic {
+    let Some(first) = m.name.parts.first() else {
+        return d;
+    };
+    let from = m.from.first().copied().flatten();
+    let Some(near) = near_name(first, ix.names_in_scope(from)) else {
+        return d;
+    };
+    let mut parts = m.name.parts.clone();
+    if let Some(f) = parts.first_mut() {
+        f.clone_from(&near);
+    }
+    let fixed = QName {
+        parts,
+        chain: m.name.chain.clone(),
+        span: m.name.span,
+    }
+    .text();
+    d.suggest(
+        m.name.span,
+        format!("a similar name is in scope: {near}"),
+        fixed,
+        Applicability::MaybeIncorrect,
+    )
+}
+
+/// A help that names a similar member of the prefix, when there is one.
+fn near_member(
+    ix: &Resolver,
+    m: &Miss,
+    d: Diagnostic,
+    prefix: &str,
+    missing: &str,
+    id: Option<usize>,
+) -> Diagnostic {
+    let Some(id) = id else {
+        return d;
+    };
+    let Some(near) = near_name(missing, ix.member_names(id)) else {
+        return d;
+    };
+    // The text as written is the prefix, a separator, the missing segment
+    // and the rest. The fix swaps the segment.
+    let written = m.name.text();
+    let Some(tail) = written.get(prefix.len()..) else {
+        return d;
+    };
+    let sep = if tail.starts_with("::") { "::" } else { "." };
+    let rest = tail
+        .get(sep.len().saturating_add(missing.len())..)
+        .unwrap_or_default();
+    d.suggest(
+        m.name.span,
+        format!("a similar member of {prefix} exists: {near}"),
+        format!("{prefix}{sep}{near}{rest}"),
+        Applicability::MaybeIncorrect,
+    )
+}
+
+/// The dotted form of a name that reaches a feature with `::` through a
+/// usage: the first prefix that names a feature, then `.` segments.
+fn dotted(ix: &Resolver, m: &Miss) -> Option<String> {
+    let parts = &m.name.parts;
+    for k in 1..parts.len() {
+        let q = QName {
+            parts: parts.get(..k)?.to_vec(),
+            chain: Vec::new(),
+            span: m.name.span,
+        };
+        let Some(id) = m.from.iter().find_map(|f| ix.resolve(*f, &q)) else {
+            continue;
+        };
+        if !ix.is_feature(id) {
+            continue;
+        }
+        let mut fixed = q.text();
+        for seg in parts.get(k..)?.iter().chain(m.name.chain.iter()) {
+            fixed.push('.');
+            fixed.push_str(seg);
+        }
+        return Some(fixed);
+    }
+    None
+}
+
+/// A name within two edits of the missed one, the closest first, then the
+/// first by name. Case counts as an edit. A short name is near too much:
+/// the distance must be under half the length of the miss.
+fn near_name(missed: &str, candidates: impl IntoIterator<Item = String>) -> Option<String> {
+    let len = missed.chars().count();
+    let mut best: Option<(usize, String)> = None;
+    for c in candidates {
+        if c == missed || c.is_empty() {
+            continue;
+        }
+        let d = edit_distance(missed, &c);
+        if d > 2 || d.saturating_mul(2) >= len {
+            continue;
+        }
+        let better = match &best {
+            None => true,
+            Some((bd, bn)) => d < *bd || (d == *bd && c < *bn),
+        };
+        if better {
+            best = Some((d, c));
+        }
+    }
+    best.map(|(_, n)| n)
+}
+
+/// The edit distance of two names: the count of inserts, deletes and
+/// replacements of one character that turn one into the other.
+fn edit_distance(a: &str, b: &str) -> usize {
+    let a: Vec<char> = a.chars().collect();
+    let b: Vec<char> = b.chars().collect();
+    let mut prev: Vec<usize> = (0..=b.len()).collect();
+    for (i, ca) in a.iter().enumerate() {
+        let mut cur = vec![i.saturating_add(1)];
+        for (j, cb) in b.iter().enumerate() {
+            let cost = usize::from(ca != cb);
+            let sub = prev.get(j).copied().unwrap_or(0).saturating_add(cost);
+            let del = prev
+                .get(j.saturating_add(1))
+                .copied()
+                .unwrap_or(0)
+                .saturating_add(1);
+            let ins = cur.last().copied().unwrap_or(0).saturating_add(1);
+            cur.push(sub.min(del).min(ins));
+        }
+        prev = cur;
+    }
+    prev.last().copied().unwrap_or(0)
 }
 
 /// Name checks inside one expression, with the names its bodies declare.

@@ -230,7 +230,7 @@ package Decisions {
 
 ## Diagnostics
 
-Every fault is one `Diagnostic`: a stable code, a place, a message for people, and notes. A code names the class of fault and never changes meaning. A message may change. Tests and tools match on the code. Every message follows the wording contract in [docs/wording.md](docs/wording.md), checked at construction in a debug build.
+Every fault is one `Diagnostic`: a stable code, a place, a message for people, notes and helps. A code names the class of fault and never changes meaning. A message may change. Tests and tools match on the code. Every message follows the wording contract in [docs/wording.md](docs/wording.md), checked at construction in a debug build.
 
 | Codes | Class | Examples |
 |---|---|---|
@@ -256,6 +256,33 @@ brace.sysml:5:1: [S007] expected "}", found end of file
 ```
 
 A missing `;` is reported right after the token it belongs to, not at the next member. An unclosed `{`, `(` or `[` notes its open.
+
+The message states the problem and never proposes the fix. The fix is a help, rendered after the notes. A help may carry a replacement: the text that belongs at its place, a token to insert or the text that replaces the token there. The replacement renders in quotes after the help text.
+
+```
+m.sysml:1:18: [S003] "standard" is a keyword, not a name
+  help: m.sysml:1:18: quote it to use it as a name "'standard'"
+m.sysml:5:1: [S007] expected "}", found end of file
+  note: m.sysml:1:11: the "{" opens here
+  help: m.sysml:5:1: write "}" here "}"
+m.sysml:1:40: [N003] unresolved name Vehicel
+  help: m.sysml:1:40: a similar name is in scope: Vehicle "Vehicle"
+m.sysml:1:78: [N006] fuelTank::mass reaches a nested feature with "::", only an enumeration value may be named that way
+  help: m.sysml:1:78: use dot notation to reach the feature through the usage "fuelTank.mass"
+model/m.sysml:1:36: [R005] ref usage x is not allowed in content
+  help: policy content.owned: drop "ref" so the usage is owned, or set content.references = true
+```
+
+Each help carries an applicability, after the rustc convention. It says how far a tool may trust the replacement.
+
+| Applicability | Meaning | Given to |
+|---|---|---|
+| `MachineApplicable` | A tool may write the replacement without review. | A `}` insertion at an unclosed block. |
+| `MaybeIncorrect` | Right most of the time. A person reviews it. | A `;` or another expected token, a quoted keyword, `private` before a bare import, `first` before a succession source, `:>>` in a metadata body, the dotted form of a feature reached with `::`, a similar name within two edits of an unresolved name, import or member. |
+| `HasPlaceholders` | The replacement holds a placeholder in angle brackets to fill in. | Nothing yet. |
+| `Unspecified` | Text only. No tool applies it. | Every policy help: it names the policy key and the one-line change that satisfies the rule. |
+
+A similar name is one within two edits of the name that missed, and under half its length away, so a short name is never near anything. The candidates for a plain name are the members in scope, imported and inherited, and the root packages. The candidates for a member are the members of the longest prefix that resolves. Proof: `a_keyword_as_a_name_is_the_problem_and_the_quoted_name_is_the_help`, `an_unclosed_brace_proposes_the_close_as_machine_applicable`, `an_unresolved_name_names_a_similar_name_in_scope`, `a_short_name_is_not_near_anything`, `a_policy_message_states_the_problem_and_its_help_names_the_key`, `no_message_proposes_a_fix`.
 
 Under `[report] stop = "never"`, the default, the parser recovers from a syntax fault at the next member: it skips to the `;` that ends the member or to the `}` that closes its owner, and a bracketed group is skipped whole. A fault that leaves the member readable is reported and the member still counts: a bare `import`, a keyword as a name, a `succession` without `first`. So the names such a member brings are not follow-on faults. A lexer fault ends the file. Every stage then runs on what parsed, and one run reports the syntax, name and policy faults together. The summary line counts by code: `80 fault(s): 8 N005, 72 N003 in 16 files, after 42 syntax fault(s)`. Proof: `a_recovering_parse_reports_every_fault_and_keeps_the_rest`, `recovery_skips_a_whole_body_and_a_bracketed_group`, `recovery_across_a_stray_closing_brace_at_the_top_level`, `a_recovering_parse_keeps_a_bare_import_a_keyword_name_and_a_bare_succession`, `a_lexer_fault_ends_the_file`. The corpus test parses every file in both modes and demands the same result.
 

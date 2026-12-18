@@ -20,5 +20,5 @@ pub mod wording;
 mod stdlib_files;
 
 pub use ast::{Element, Model, QName, Span};
-pub use diag::{Code, Diagnostic, Note, Rule};
+pub use diag::{Applicability, Code, Diagnostic, Help, Note, Rule};
 pub use parser::{parse_file, parse_file_all};
