@@ -43,7 +43,7 @@ fn an_import_needs_a_visibility_word() {
     // Pilot q1: `mismatched input 'import' expecting '}'`. Grammar
     // SysML.xtext line 240: `ImportPrefix: visibility = VisibilityIndicator 'import'`.
     let e = parse_error("q1.sysml", "package Q { import ScalarValues::*; }");
-    assert!(e.contains("public") && e.contains("private"), "{e}");
+    assert!(e.contains("visibility word"), "{e}");
     assert_eq!(
         parse_error("ok.sysml", "package Q { private import ScalarValues::*; }"),
         ""
@@ -348,7 +348,7 @@ fn a_qualified_flow_end_parses_and_is_not_accessible() {
     let u = unresolved(&[("p2.sysml", src)]);
     assert_eq!(u.len(), 2, "{u:?}");
     assert!(
-        u[0].contains("supplierPort::energyOut") && u[0].contains("dot notation"),
+        u[0].contains("supplierPort::energyOut") && u[0].contains("reaches a nested feature"),
         "{u:?}"
     );
     let dotted = src
@@ -379,7 +379,7 @@ fn a_qualified_name_through_a_usage_is_not_accessible() {
     ] {
         let u = unresolved(&[("p5.sysml", src)]);
         assert_eq!(u.len(), 1, "{u:?}");
-        assert!(u[0].contains("fuelTank::mass") && u[0].contains("dot notation"), "{u:?}");
+        assert!(u[0].contains("fuelTank::mass") && u[0].contains("reaches a nested feature"), "{u:?}");
         let dotted = src.replace("fuelTank::mass", "fuelTank.mass");
         assert_eq!(unresolved(&[("p5b.sysml", &dotted)]), Vec::<String>::new());
     }
@@ -469,6 +469,6 @@ fn accessibility_follows_the_pilots_can_access_rule() {
     for src in refused {
         let u = unresolved(&[("bad.sysml", src)]);
         assert_eq!(u.len(), 1, "{src}\n{u:?}");
-        assert!(u[0].contains("dot notation"), "{u:?}");
+        assert!(u[0].contains("reaches a nested feature"), "{u:?}");
     }
 }

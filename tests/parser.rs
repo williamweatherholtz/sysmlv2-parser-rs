@@ -105,7 +105,7 @@ fn gate_refuses_a_definition_under_model() {
         .collect::<Vec<String>>();
     assert!(faults
         .iter()
-        .any(|f| f.contains("definition belongs in a library directory")));
+        .any(|f| f.contains("is in a content directory")));
 }
 
 #[test]
@@ -115,7 +115,9 @@ fn gate_refuses_a_plain_package_under_library() {
         .iter()
         .map(ToString::to_string)
         .collect::<Vec<String>>();
-    assert!(faults.iter().any(|f| f.contains("library packages only")));
+    assert!(faults
+        .iter()
+        .any(|f| f.contains("in a library directory is not a library package")));
 }
 
 #[test]

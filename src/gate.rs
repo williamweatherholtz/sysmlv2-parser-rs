@@ -218,14 +218,31 @@ fn check_homes(models: &[Model], policy: &Policy) -> Vec<Diagnostic> {
                     faults.push(home(
                         m,
                         r,
-                        "a library directory holds library packages only",
+                        format!(
+                            "package {} in a library directory is not a library package",
+                            r.name.clone().unwrap_or_default()
+                        ),
+                        "write \"library package\", or move the file to a content directory",
                     ));
                 }
                 (Kind::LibraryPackage, _, true) => {
-                    faults.push(home(m, r, "a content directory holds no library package"));
+                    faults.push(home(
+                        m,
+                        r,
+                        format!(
+                            "library package {} is in a content directory",
+                            r.name.clone().unwrap_or_default()
+                        ),
+                        "write \"package\", or move the file to a library directory",
+                    ));
                 }
                 _ => {
-                    faults.push(home(m, r, "a top-level element must be a package"));
+                    faults.push(home(
+                        m,
+                        r,
+                        "a top-level element is not a package".into(),
+                        "put it in a package",
+                    ));
                 }
             }
         }
@@ -236,7 +253,11 @@ fn check_homes(models: &[Model], policy: &Policy) -> Vec<Diagnostic> {
                         faults.push(home(
                             m,
                             e,
-                            "a definition belongs in a library directory, not a content directory",
+                            format!(
+                                "definition {} is in a content directory",
+                                e.name.clone().unwrap_or_default()
+                            ),
+                            "move it to a library package in a library directory",
                         ));
                     }
                 });
@@ -246,8 +267,10 @@ fn check_homes(models: &[Model], policy: &Policy) -> Vec<Diagnostic> {
     faults
 }
 
-fn home(m: &Model, el: &Element, msg: &str) -> Diagnostic {
+/// A homes fault with a help that names the policy key and the change.
+fn home(m: &Model, el: &Element, msg: String, change: &str) -> Diagnostic {
     Diagnostic::at(Code::Policy(Rule::Homes), m.path.clone(), el.span, msg)
+        .help_text(format!("policy {}: {change}", Rule::Homes.key()))
 }
 
 fn check_root_names(models: &[Model]) -> Vec<Diagnostic> {
@@ -257,12 +280,18 @@ fn check_root_names(models: &[Model]) -> Vec<Diagnostic> {
         for r in &m.roots {
             if let Some(n) = &r.name {
                 if let Some(first) = seen.get(n) {
-                    faults.push(Diagnostic::at(
-                        Code::Policy(Rule::RootNames),
-                        m.path.clone(),
-                        r.span,
-                        format!("root package {n} is already defined in {first}"),
-                    ));
+                    faults.push(
+                        Diagnostic::at(
+                            Code::Policy(Rule::RootNames),
+                            m.path.clone(),
+                            r.span,
+                            format!("root package {n} is already defined in {first}"),
+                        )
+                        .help_text(format!(
+                            "policy {}: merge the two files, or rename one package",
+                            Rule::RootNames.key()
+                        )),
+                    );
                 } else {
                     seen.insert(n.clone(), m.path.clone());
                 }
@@ -290,14 +319,20 @@ pub fn check_append_only(path: &str, diff: &str) -> Vec<Diagnostic> {
             if kept.is_empty() || kept == b"}" {
                 continue;
             }
-            faults.push(Diagnostic::file(
-                Code::Policy(Rule::AppendOnly),
-                path,
-                format!(
-                    "append-only, a line was removed or changed: {}",
-                    String::from_utf8_lossy(kept)
-                ),
-            ));
+            faults.push(
+                Diagnostic::file(
+                    Code::Policy(Rule::AppendOnly),
+                    path,
+                    format!(
+                        "append-only, a line was removed or changed: {}",
+                        String::from_utf8_lossy(kept)
+                    ),
+                )
+                .help_text(format!(
+                    "policy {}: restore the line and append the change after it",
+                    Rule::AppendOnly.key()
+                )),
+            );
         }
     }
     faults

@@ -282,7 +282,10 @@ fn a_two_step_specialization_of_a_listed_type_passes() {
 
 #[test]
 fn a_ref_item_is_refused() {
-    one_fault("ref item cargo : Vehicle;", "ref usage is not allowed");
+    one_fault(
+        "ref item cargo : Vehicle;",
+        "ref usage cargo is not allowed in content",
+    );
 }
 
 #[test]

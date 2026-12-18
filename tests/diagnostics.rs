@@ -1,6 +1,7 @@
 //! Every fault carries a stable code, a place and, when the cause lies
-//! elsewhere, a note that points at it. These tests match on the code and on
-//! the note, not on the wording.
+//! elsewhere, a note that points at it. The message states the problem. A
+//! help proposes the fix. These tests match on the code, the note and the
+//! help, and on the wording where the wording is the point.
 
 #![allow(
     clippy::unwrap_used,
@@ -11,7 +12,7 @@
 )]
 
 use scanml::gate::{self, Source};
-use scanml::{parse_file, Code, Diagnostic, Rule, Span};
+use scanml::{parse_file, Applicability, Code, Diagnostic, Rule, Span};
 
 fn src(path: &str, text: &str) -> Source {
     Source {
@@ -242,6 +243,8 @@ fn a_plain_miss_in_a_scope_without_a_broken_import_has_no_note() {
     assert_eq!(out.len(), 1);
     assert_eq!(out[0].code, Code::UnresolvedName);
     assert!(out[0].notes.is_empty());
+    // Nothing in scope is near "Widget", so there is no help either.
+    assert!(out[0].helps.is_empty(), "{}", out[0]);
 }
 
 #[test]
@@ -331,6 +334,14 @@ fn a_policy_fault_carries_its_rule() {
     assert_eq!(out[0].code, Code::Policy(Rule::Typed));
     assert_eq!(Rule::Typed.key(), "content.typed");
     assert!(out[0].to_string().contains("[R003]"), "{}", out[0]);
+    // The help names the policy key and the change. Text only.
+    assert_eq!(out[0].helps.len(), 1);
+    assert_eq!(
+        out[0].helps[0].text,
+        "policy content.typed: write a type after the name, part a : Type"
+    );
+    assert_eq!(out[0].helps[0].replacement, None);
+    assert_eq!(out[0].helps[0].applicability, Applicability::Unspecified);
 }
 
 #[test]
@@ -338,6 +349,11 @@ fn a_home_fault_carries_the_homes_rule() {
     let out = gate(&[("model/m.sysml", "package M { part def P; }")]);
     assert_eq!(out.len(), 1, "{out:?}");
     assert_eq!(out[0].code, Code::Policy(Rule::Homes));
+    assert_eq!(out[0].message, "definition P is in a content directory");
+    assert_eq!(
+        out[0].helps[0].text,
+        "policy dirs: move it to a library package in a library directory"
+    );
 }
 
 #[test]
@@ -638,4 +654,271 @@ fn a_redefinition_under_a_type_whose_base_is_unresolved_is_not_reported() {
     assert_eq!(d.len(), 1, "{d:?}");
     assert_eq!(d[0].code, Code::UnresolvedName);
     assert!(d[0].message.contains("Nowhere"), "{d:?}");
+}
+
+// ---- helps: the message states the problem, the help proposes the fix
+
+#[test]
+fn a_keyword_as_a_name_is_the_problem_and_the_quoted_name_is_the_help() {
+    let e = parse_fault("package P { part standard; }");
+    assert_eq!(e.code, Code::KeywordAsName);
+    assert_eq!(e.message, "\"standard\" is a keyword, not a name");
+    assert_eq!(e.helps.len(), 1);
+    assert_eq!(e.helps[0].text, "quote it to use it as a name");
+    assert_eq!(e.helps[0].replacement.as_deref(), Some("'standard'"));
+    assert_eq!(e.helps[0].span, e.span);
+    assert_eq!(e.helps[0].applicability, Applicability::MaybeIncorrect);
+    assert_eq!(
+        e.to_string(),
+        "t.sysml:1:18: [S003] \"standard\" is a keyword, not a name\n  help: t.sysml:1:18: quote it to use it as a name \"'standard'\""
+    );
+}
+
+#[test]
+fn a_bare_import_is_the_problem_and_the_visibility_word_is_the_help() {
+    let e = parse_fault("package P { import A::*; }");
+    assert_eq!(e.code, Code::ImportNeedsVisibility);
+    assert_eq!(e.message, "an import carries no visibility word");
+    assert_eq!(e.helps.len(), 1);
+    assert_eq!(e.helps[0].text, "write \"private\" or \"public\" before it");
+    assert_eq!(e.helps[0].replacement.as_deref(), Some("private import"));
+    assert_eq!(e.helps[0].applicability, Applicability::MaybeIncorrect);
+}
+
+#[test]
+fn a_metadata_body_member_is_the_problem_and_the_redefinition_is_the_help() {
+    let e = parse_fault("package P { @M { attribute x = 1; } }");
+    assert_eq!(e.code, Code::MetadataBodyRedefinesOnly);
+    assert_eq!(
+        e.message,
+        "a metadata body holds redefinitions only, found \"attribute\""
+    );
+    assert_eq!(
+        e.helps[0].text,
+        "write \":>> name = value\", not \"attribute name = value\""
+    );
+    assert_eq!(e.helps[0].replacement.as_deref(), Some(":>>"));
+    assert_eq!(e.helps[0].applicability, Applicability::MaybeIncorrect);
+}
+
+#[test]
+fn a_succession_without_first_is_the_problem_and_first_is_the_help() {
+    let e = parse_fault("package P { succession a then b; }");
+    assert_eq!(e.code, Code::SuccessionNeedsFirst);
+    assert_eq!(e.message, "a succession names its source without \"first\"");
+    assert_eq!(
+        e.helps[0].text,
+        "write \"first\" before the source: succession first a then b"
+    );
+    assert_eq!(e.helps[0].replacement.as_deref(), Some("first"));
+    assert_eq!(e.helps[0].span, at(1, 24));
+    assert_eq!(e.helps[0].applicability, Applicability::MaybeIncorrect);
+}
+
+#[test]
+fn a_missing_terminator_proposes_the_semicolon_where_it_belongs() {
+    let e = parse_fault("package P {\n  part a : A\n  part b : B;\n}\n");
+    assert_eq!(e.code, Code::ExpectedToken);
+    assert_eq!(e.helps.len(), 1);
+    assert_eq!(e.helps[0].span, at(2, 13));
+    assert_eq!(e.helps[0].text, "write \";\" after \"A\"");
+    assert_eq!(e.helps[0].replacement.as_deref(), Some(";"));
+    // The message asks for ";" or "{", so the insertion is a guess.
+    assert_eq!(e.helps[0].applicability, Applicability::MaybeIncorrect);
+}
+
+#[test]
+fn an_expected_keyword_proposes_itself() {
+    let e = parse_fault("package P { alias a A; }");
+    assert_eq!(e.code, Code::ExpectedToken);
+    assert_eq!(e.message, "expected \"for\" in alias");
+    assert_eq!(e.helps[0].text, "write \"for\" here");
+    assert_eq!(e.helps[0].replacement.as_deref(), Some("for"));
+    assert_eq!(e.helps[0].applicability, Applicability::MaybeIncorrect);
+    // A missing name has no single fix, so no help.
+    let e = parse_fault("package P { part a : ; }");
+    assert_eq!(e.code, Code::ExpectedToken);
+    assert!(e.helps.is_empty(), "{e}");
+}
+
+#[test]
+fn an_unclosed_brace_proposes_the_close_as_machine_applicable() {
+    let e = parse_fault("package P {\n  part a : A {\n  part b : B;\n}\n");
+    assert_eq!(e.code, Code::UnclosedBlock);
+    assert_eq!(e.helps.len(), 1);
+    assert_eq!(e.helps[0].span, at(5, 1));
+    assert_eq!(e.helps[0].text, "write \"}\" here");
+    assert_eq!(e.helps[0].replacement.as_deref(), Some("}"));
+    assert_eq!(e.helps[0].applicability, Applicability::MachineApplicable);
+    // A paren may close in more than one place: a guess.
+    let e = parse_fault("package P { attribute x = f(1, 2; }");
+    assert_eq!(e.code, Code::UnclosedBlock);
+    assert_eq!(e.helps[0].replacement.as_deref(), Some(")"));
+    assert_eq!(e.helps[0].applicability, Applicability::MaybeIncorrect);
+}
+
+#[test]
+fn an_unresolved_name_names_a_similar_name_in_scope() {
+    let text = "package P { part def Vehicle; part v : Vehicel; private import Nowhere::*; package Q { part def Engine; } part e : Q::Engin; }";
+    let out = resolve(&[("m.sysml", text)]);
+    let codes: Vec<Code> = out.iter().map(|d| d.code).collect();
+    assert_eq!(
+        codes,
+        [
+            Code::UnresolvedImport,
+            Code::UnresolvedName,
+            Code::NoSuchMember
+        ],
+        "{out:?}"
+    );
+    // Nothing is near "Nowhere".
+    assert!(out[0].helps.is_empty(), "{}", out[0]);
+    assert_eq!(out[1].helps.len(), 1, "{}", out[1]);
+    assert_eq!(out[1].helps[0].text, "a similar name is in scope: Vehicle");
+    assert_eq!(out[1].helps[0].replacement.as_deref(), Some("Vehicle"));
+    assert_eq!(out[1].helps[0].span, out[1].span);
+    assert_eq!(out[1].helps[0].applicability, Applicability::MaybeIncorrect);
+    // A missing member is matched against the members of its prefix, and
+    // the replacement is the whole name.
+    assert_eq!(out[2].helps[0].text, "a similar member of Q exists: Engine");
+    assert_eq!(out[2].helps[0].replacement.as_deref(), Some("Q::Engine"));
+}
+
+#[test]
+fn an_unresolved_import_names_a_similar_package() {
+    let text = "package P { package Parts { part def X; } private import Part::*; }";
+    let out = resolve(&[("m.sysml", text)]);
+    assert_eq!(out.len(), 1, "{out:?}");
+    assert_eq!(out[0].code, Code::UnresolvedImport);
+    assert_eq!(out[0].helps[0].text, "a similar name is in scope: Parts");
+    assert_eq!(out[0].helps[0].replacement.as_deref(), Some("Parts"));
+    assert_eq!(out[0].helps[0].applicability, Applicability::MaybeIncorrect);
+}
+
+#[test]
+fn a_short_name_is_not_near_anything() {
+    // "ab" is one edit from "a" and from "b". Neither is a fix.
+    let text = "package P { part a; part b; part x : ab; }";
+    let out = resolve(&[("m.sysml", text)]);
+    assert_eq!(out.len(), 1, "{out:?}");
+    assert!(out[0].helps.is_empty(), "{}", out[0]);
+}
+
+#[test]
+fn an_inaccessible_feature_is_the_problem_and_dot_notation_is_the_help() {
+    let text = "package P { part def T { attribute mass; } part fuelTank : T; constraint c { fuelTank::mass > 0 } }";
+    let out = resolve(&[("m.sysml", text)]);
+    assert_eq!(out.len(), 1, "{out:?}");
+    assert_eq!(out[0].code, Code::NotAccessible);
+    assert_eq!(
+        out[0].message,
+        "fuelTank::mass reaches a nested feature with \"::\", only an enumeration value may be named that way"
+    );
+    assert_eq!(out[0].helps.len(), 1);
+    assert_eq!(
+        out[0].helps[0].text,
+        "use dot notation to reach the feature through the usage"
+    );
+    assert_eq!(
+        out[0].helps[0].replacement.as_deref(),
+        Some("fuelTank.mass")
+    );
+    assert_eq!(out[0].helps[0].applicability, Applicability::MaybeIncorrect);
+}
+
+#[test]
+fn a_policy_message_states_the_problem_and_its_help_names_the_key() {
+    let policy = r#"
+[dirs]
+library = ["library"]
+content = ["model"]
+[content]
+references = false
+imports_from_library = true
+"#;
+    let out = run_policy(
+        policy,
+        &[
+            ("library/k.sysml", "library package K { part def P; metadata def Tag; connection def Link; }"),
+            ("library/p.sysml", "package NotLib { }"),
+            ("model/o.sysml", "package O { }"),
+            (
+                "model/m.sysml",
+                "package M { private import K::*; private import O::*; ref part x : P; @Tag; #Tag part y : P; part a : P; part b : P; connect a to b; }",
+            ),
+        ],
+    );
+    let lines: Vec<(String, String)> = out
+        .iter()
+        .map(|d| (d.message.clone(), d.helps[0].text.clone()))
+        .collect();
+    let want = [
+        ("package NotLib in a library directory is not a library package", "policy dirs: write \"library package\", or move the file to a content directory"),
+        ("connection definition K::Link is not an approved connection", "policy connections: add a [[connection]] with def = \"K::Link\", or specialize an approved connection"),
+        ("metadata definition K::Tag is not allowed", "policy metadata: add K::Tag to library.metadata_exceptions, or set library.metadata = true"),
+        ("import O names no library package", "policy content.library_imports: import a library package or one of its members, or set content.imports_from_library = false"),
+        ("ref usage x is not allowed in content", "policy content.owned: drop \"ref\" so the usage is owned, or set content.references = true"),
+        ("a metadata usage is not allowed in content", "policy metadata: add its definition to content.metadata_exceptions, or set content.metadata = true"),
+        ("a metadata prefix is not allowed in content", "policy metadata: add its definition to content.metadata_exceptions, or set content.metadata = true"),
+        ("an untyped connect is not allowed", "policy connections: write a connection usage typed by an approved connection definition, or set connections.untyped = true"),
+    ];
+    for (m, h) in want {
+        assert!(
+            lines.iter().any(|(lm, lh)| lm == m && lh == h),
+            "missing {m:?} with {h:?} in {lines:#?}"
+        );
+    }
+    assert_eq!(lines.len(), want.len(), "{lines:#?}");
+    // Every policy help is text only.
+    for d in &out {
+        assert_eq!(d.helps.len(), 1, "{d}");
+        assert_eq!(d.helps[0].replacement, None, "{d}");
+        assert_eq!(d.helps[0].applicability, Applicability::Unspecified, "{d}");
+    }
+}
+
+#[test]
+fn no_message_proposes_a_fix() {
+    // The words a fix is written with belong in a help, never in a message.
+    let fix_words = [
+        "write ",
+        ", add ",
+        "the policy names",
+        "dot notation",
+        "use a ",
+    ];
+    let mut all: Vec<Diagnostic> = Vec::new();
+    for text in [
+        "package P { part standard; }",
+        "package P { import A::*; }",
+        "package P { @M { attribute x = 1; } }",
+        "package P { succession a then b; }",
+        "package P {\n  part a : A\n  part b : B;\n}\n",
+        "package P { part a : A {\n part b : B;\n}\n",
+        "package P { alias a A; }",
+    ] {
+        all.push(parse_fault(text));
+    }
+    all.extend(resolve(&[(
+        "m.sysml",
+        "package P { part def Vehicle; part v : Vehicel; private import Nowhere::*; package Q { part def Engine; } part e : Q::Engin; part def T { attribute mass; } part fuelTank : T; constraint c { fuelTank::mass > 0 } }",
+    )]));
+    all.extend(gate(&[
+        (
+            "library/k.sysml",
+            "library package K { part def P; metadata def Tag; connection def Link; }",
+        ),
+        ("library/p.sysml", "package NotLib { }"),
+        (
+            "model/m.sysml",
+            "package M { private import K::*; part a; part def D; @Tag; connect a to a; }",
+        ),
+        ("model/n.sysml", "package M { }"),
+    ]));
+    assert!(all.len() > 12, "{}", all.len());
+    for d in &all {
+        for w in fix_words {
+            assert!(!d.message.contains(w), "{w:?} in message: {d}");
+        }
+    }
 }

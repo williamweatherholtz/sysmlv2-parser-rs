@@ -1,9 +1,14 @@
 //! One diagnostic type for every fault the crate reports: a stable code, a
-//! place, a message, and notes that point at the root cause when it lies
-//! elsewhere, such as the import that failed or the brace that never closed.
+//! place, a message, notes that point at the root cause when it lies
+//! elsewhere, such as the import that failed or the brace that never closed,
+//! and helps that propose a fix.
 //!
 //! A code names the class of fault. Tests and tools match on the code. The
 //! message is for people and may change. The code never changes meaning.
+//!
+//! The message states the problem and never proposes the fix. The fix lives
+//! in a help. A help may carry a replacement text and says how far to trust
+//! it, by its applicability.
 
 use crate::ast::Span;
 use std::fmt;
@@ -189,6 +194,37 @@ pub struct Note {
     pub text: String,
 }
 
+/// How far a tool may trust a replacement, after the rustc convention.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Applicability {
+    /// A tool may apply the replacement without review.
+    MachineApplicable,
+    /// The replacement is right most of the time. A person reviews it.
+    MaybeIncorrect,
+    /// The replacement holds a placeholder in angle brackets that a person
+    /// fills in.
+    HasPlaceholders,
+    /// The replacement is a sketch. No tool applies it.
+    Unspecified,
+}
+
+/// A fix for a diagnostic: a place, a line of text, and sometimes the text
+/// that belongs at the place.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Help {
+    /// The file. Empty when the help has no place.
+    pub path: String,
+    /// The place. `None` when the help has no place.
+    pub span: Option<Span>,
+    /// What to do, for people.
+    pub text: String,
+    /// The text that belongs at the place: a token to insert, or the text
+    /// that replaces the token there.
+    pub replacement: Option<String>,
+    /// How far a tool may trust the replacement.
+    pub applicability: Applicability,
+}
+
 /// One fault.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Diagnostic {
@@ -202,6 +238,8 @@ pub struct Diagnostic {
     pub message: String,
     /// Related places, root cause first.
     pub notes: Vec<Note>,
+    /// Fixes, the most likely first.
+    pub helps: Vec<Help>,
 }
 
 impl Diagnostic {
@@ -214,6 +252,7 @@ impl Diagnostic {
             span: Some(span),
             message: message.into(),
             notes: Vec::new(),
+            helps: Vec::new(),
         }
     }
 
@@ -226,6 +265,7 @@ impl Diagnostic {
             span: None,
             message: message.into(),
             notes: Vec::new(),
+            helps: Vec::new(),
         }
     }
 
@@ -247,6 +287,51 @@ impl Diagnostic {
             path: String::new(),
             span: None,
             text: text.into(),
+        });
+        self
+    }
+
+    /// Add a help at a place, without a replacement.
+    #[must_use]
+    pub fn help(mut self, path: impl Into<String>, span: Span, text: impl Into<String>) -> Self {
+        self.helps.push(Help {
+            path: path.into(),
+            span: Some(span),
+            text: text.into(),
+            replacement: None,
+            applicability: Applicability::Unspecified,
+        });
+        self
+    }
+
+    /// Add a help without a place.
+    #[must_use]
+    pub fn help_text(mut self, text: impl Into<String>) -> Self {
+        self.helps.push(Help {
+            path: String::new(),
+            span: None,
+            text: text.into(),
+            replacement: None,
+            applicability: Applicability::Unspecified,
+        });
+        self
+    }
+
+    /// Add a help with a replacement at a place in the diagnostic's file.
+    #[must_use]
+    pub fn suggest(
+        mut self,
+        span: Span,
+        text: impl Into<String>,
+        replacement: impl Into<String>,
+        applicability: Applicability,
+    ) -> Self {
+        self.helps.push(Help {
+            path: self.path.clone(),
+            span: Some(span),
+            text: text.into(),
+            replacement: Some(replacement.into()),
+            applicability,
         });
         self
     }
@@ -282,6 +367,17 @@ impl fmt::Display for Diagnostic {
                 write!(f, "\n  note: {np}: {}", n.text)?;
             }
         }
+        for h in &self.helps {
+            let hp = place(&h.path, h.span);
+            if hp.is_empty() {
+                write!(f, "\n  help: {}", h.text)?;
+            } else {
+                write!(f, "\n  help: {hp}: {}", h.text)?;
+            }
+            if let Some(r) = &h.replacement {
+                write!(f, " {r:?}")?;
+            }
+        }
         Ok(())
     }
 }
@@ -305,6 +401,33 @@ mod tests {
             d.to_string(),
             "m.sysml:5:1: [S007] expected \"}\", found end of file\n  note: m.sysml:2:14: the block opens here"
         );
+    }
+
+    #[test]
+    fn display_renders_a_help_after_the_notes_with_its_replacement() {
+        let d = Diagnostic::at(
+            Code::ExpectedToken,
+            "m.sysml",
+            Span { line: 2, col: 13 },
+            "expected \";\" after \"A\", found \"part\"",
+        )
+        .note_text("a note")
+        .suggest(
+            Span { line: 2, col: 13 },
+            "write \";\" here",
+            ";",
+            Applicability::MachineApplicable,
+        )
+        .help_text("a help without a place");
+        assert_eq!(
+            d.to_string(),
+            "m.sysml:2:13: [S001] expected \";\" after \"A\", found \"part\"\n  note: a note\n  help: m.sysml:2:13: write \";\" here \";\"\n  help: a help without a place"
+        );
+        assert_eq!(
+            d.helps.first().map(|h| h.applicability),
+            Some(Applicability::MachineApplicable)
+        );
+        assert_eq!(d.helps.get(1).and_then(|h| h.replacement.clone()), None);
     }
 
     #[test]
