@@ -1595,7 +1595,15 @@ fn follow_on(ix: &Resolver, m: &Miss, broken: &[&Miss]) -> bool {
     let Some(first) = m.name.parts.first() else {
         return false;
     };
-    ix.name_lost_from(m.walk, first) || broken_import_supplies(ix, broken, m, first)
+    if ix.name_lost_from(m.walk, first) {
+        return true;
+    }
+    // A failed import in scope could have supplied the name, so the miss
+    // is its follow-on. Except when a name within two edits is in scope:
+    // then the likelier cause is the spelling, and the miss is reported
+    // with the similar name as help and the import as a note.
+    broken_import_supplies(ix, broken, m, first)
+        && near_name(first, ix.names_in_scope(m.from.first().copied().flatten())).is_none()
 }
 
 /// The scope of the longest prefix of a name that resolves, when a

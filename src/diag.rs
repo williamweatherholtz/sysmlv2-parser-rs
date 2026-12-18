@@ -133,6 +133,8 @@ pub enum Code {
     UnclosedBlock,
     /// A fault inside an expression.
     ExpressionSyntax,
+    /// Nesting past `parser::MAX_DEPTH` levels of `{`, `(` and `[`.
+    TooDeep,
     /// The first segment of a qualified name names no package, definition
     /// or usage anywhere. One diagnostic per namespace, with the count.
     UnknownNamespace,
@@ -174,6 +176,7 @@ impl Code {
             Code::SuccessionNeedsFirst => "S006".into(),
             Code::UnclosedBlock => "S007".into(),
             Code::ExpressionSyntax => "S008".into(),
+            Code::TooDeep => "S009".into(),
             Code::UnknownNamespace => "N001".into(),
             Code::NoSuchMember => "N002".into(),
             Code::UnresolvedName => "N003".into(),

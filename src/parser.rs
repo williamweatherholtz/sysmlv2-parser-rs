@@ -5,11 +5,6 @@
 //! and the keyword-led relationship statements. Expressions are not parsed:
 //! a value or an expression body is consumed as a balanced token run.
 
-// A parse error is a whole `Diagnostic`, with its notes and helps. It is
-// built once per fault and travels up a few frames, so its size is not a
-// cost worth a box on every result.
-#![allow(clippy::result_large_err)]
-
 use crate::ast::{Element, Kind, Model, QName, RefRole, Reference, Span};
 use crate::diag::{Applicability, Code, Diagnostic};
 use crate::expr::{Arg, ArrowArg, Body, Expr};
@@ -17,9 +12,17 @@ use crate::lexer::{lex, Tok, Token};
 use scanml_verified::{matching_close, Class, Cursor};
 use std::collections::HashSet;
 
-/// A fault in the token stream: a `Diagnostic` with a syntax code. The parse
-/// stops at the first fault.
-pub type ParseError = Diagnostic;
+/// A fault in the token stream: a `Diagnostic` with a syntax code. Boxed,
+/// so that every `Result` on the recursive descent is one word wide on the
+/// `Ok` path. The parser is recursive, and the stack it needs per nesting
+/// level is the sum of its frames.
+pub type ParseError = Box<Diagnostic>;
+
+/// The deepest nesting the parser follows: `{`, `(` and `[` levels
+/// together. Past it the parse reports `S009` and stops at that level. The
+/// release corpus nests ten levels deep. `with_stack` gives room for this
+/// depth in a debug build.
+pub const MAX_DEPTH: usize = 512;
 
 type PResult<T> = Result<T, ParseError>;
 
@@ -367,6 +370,8 @@ struct Parser {
     /// Inside the effect of a transition: a `then` ends the effect, it
     /// belongs to the transition.
     in_effect: bool,
+    /// The nesting level, see `MAX_DEPTH`.
+    depth: usize,
     toks: Vec<Token>,
     classes: Vec<Class>,
     cur: Cursor,
@@ -616,7 +621,7 @@ const RESERVED_KERML: &[&str] = &[
 pub fn parse_file(path: &str, src: &str) -> PResult<Model> {
     let (model, mut faults) = parse_with(path, src, false);
     match faults.pop() {
-        Some(d) => Err(d),
+        Some(d) => Err(Box::new(d)),
         None => Ok(model),
     }
 }
@@ -655,6 +660,7 @@ fn parse_with(path: &str, src: &str, recover: bool) -> (Model, Vec<Diagnostic>) 
         last_short: None,
         last_ident: Span::point(1, 1),
         in_effect: false,
+        depth: 0,
         toks,
         classes,
         cur: Cursor::new(len),
@@ -668,11 +674,11 @@ fn parse_with(path: &str, src: &str, recover: bool) -> (Model, Vec<Diagnostic>) 
             Ok(m) => roots.push(m),
             Err(d) => {
                 if !p.recover {
-                    p.faults.push(d);
+                    p.faults.push(*d);
                     break;
                 }
                 let fault = d.span.unwrap_or(span);
-                p.faults.push(d);
+                p.faults.push(*d);
                 let lost = p.skip_member(before, true);
                 roots.push(p.poisoned_member(span, fault, lost));
             }
@@ -770,12 +776,12 @@ impl Parser {
     /// the current token.
     fn err_expected_msg(&self, token: &str, message: String) -> ParseError {
         let span = self.span();
-        self.err_code(Code::ExpectedToken, message).suggest(
+        Box::new(self.diag(Code::ExpectedToken, message).suggest(
             span,
             format!("write {token:?} here"),
             token,
             insert_applicability(token),
-        )
+        ))
     }
     /// A fault at the current token, with the default syntax code.
     fn err(&self, message: String) -> ParseError {
@@ -783,10 +789,19 @@ impl Parser {
     }
     /// A fault at the current token.
     fn err_code(&self, code: Code, message: String) -> ParseError {
-        Diagnostic::at(code, self.path.clone(), self.span(), message)
+        Box::new(self.diag(code, message))
     }
     /// A fault at a place.
     fn err_at(&self, code: Code, span: Span, message: String) -> ParseError {
+        Box::new(Diagnostic::at(code, self.path.clone(), span, message))
+    }
+    /// The diagnostic of a fault at the current token, not yet boxed, for
+    /// a site that adds a note or a help first.
+    fn diag(&self, code: Code, message: String) -> Diagnostic {
+        Diagnostic::at(code, self.path.clone(), self.span(), message)
+    }
+    /// The diagnostic of a fault at a place, not yet boxed.
+    fn diag_at(&self, code: Code, span: Span, message: String) -> Diagnostic {
         Diagnostic::at(code, self.path.clone(), span, message)
     }
     /// After a fault inside a member: skip to the end of that member. The
@@ -913,8 +928,8 @@ impl Parser {
         }
         if matches!(self.peek(), Tok::Punct(";" | "}") | Tok::Eof) {
             let span = self.span();
-            return Err(self
-                .err_code(
+            return Err(Box::new(
+                self.diag(
                     Code::UnclosedBlock,
                     format!("expected {close:?}, found {}", self.describe()),
                 )
@@ -928,7 +943,8 @@ impl Parser {
                     format!("write {close:?} here"),
                     close,
                     insert_applicability(close),
-                ));
+                ),
+            ));
         }
         Err(self.err_code(
             Code::ExpressionSyntax,
@@ -942,11 +958,12 @@ impl Parser {
         if self.cur.pos == 0 {
             let span = self.span();
             return self
-                .err_code(
+                .diag(
                     Code::ExpectedToken,
                     format!("expected {what}, found {}", self.describe()),
                 )
-                .suggest(span, format!("write {token:?} here"), token, applicability);
+                .suggest(span, format!("write {token:?} here"), token, applicability)
+                .into();
         }
         let span = self.prev_end();
         self.err_at(
@@ -964,6 +981,7 @@ impl Parser {
             token,
             applicability,
         )
+        .into()
     }
     /// The point right after the token before the current one.
     fn prev_end(&self) -> Span {
@@ -1021,7 +1039,7 @@ impl Parser {
             Tok::Ident(s) if self.reserved(&s) => {
                 let span = self.span();
                 let d = self
-                    .err_code(
+                    .diag(
                         Code::KeywordAsName,
                         format!("\"{s}\" is a keyword, not a name"),
                     )
@@ -1032,7 +1050,7 @@ impl Parser {
                         Applicability::MaybeIncorrect,
                     );
                 if !self.recover {
-                    return Err(d);
+                    return Err(Box::new(d));
                 }
                 // The name is the fault, not each place it is written: a
                 // later use of the same word refers to the same element.
@@ -1119,9 +1137,33 @@ impl Parser {
         Ok(())
     }
 
+    /// One level deeper. Past `MAX_DEPTH` the fault is `S009` at the
+    /// current token, and the caller unwinds.
+    fn descend(&mut self) -> PResult<()> {
+        if self.depth >= MAX_DEPTH {
+            return Err(self.err_code(
+                Code::TooDeep,
+                format!("nesting is deeper than {MAX_DEPTH} levels"),
+            ));
+        }
+        self.depth = self.depth.saturating_add(1);
+        Ok(())
+    }
+
+    fn ascend(&mut self) {
+        self.depth = self.depth.saturating_sub(1);
+    }
+
     /// One member of a package or of a body. `parent_kind` is the kind word
     /// of the enclosing element, when it has one.
     fn member(&mut self, parent_kind: Option<&str>) -> PResult<Element> {
+        self.descend()?;
+        let r = self.member_at_depth(parent_kind);
+        self.ascend();
+        r
+    }
+
+    fn member_at_depth(&mut self, parent_kind: Option<&str>) -> PResult<Element> {
         let span = self.span();
         self.partial = None;
 
@@ -1149,7 +1191,7 @@ impl Parser {
             if visibility.is_none() {
                 let span = self.span();
                 let d = self
-                    .err_code(
+                    .diag(
                         Code::ImportNeedsVisibility,
                         "an import carries no visibility word".into(),
                     )
@@ -1162,7 +1204,7 @@ impl Parser {
                 // In a recovering parse the import still counts, as
                 // private: the names it brings are not follow-on faults.
                 if !self.recover {
-                    return Err(d);
+                    return Err(Box::new(d));
                 }
                 self.faults.push(d);
             }
@@ -1508,8 +1550,8 @@ impl Parser {
                 && (KERML_FEATURES.contains(&s.as_str()) || USAGE_KINDS.contains(&s.as_str()))
             {
                 let span = self.span();
-                return Err(self
-                    .err_code(
+                return Err(Box::new(
+                    self.diag(
                         Code::MetadataBodyRedefinesOnly,
                         format!("a metadata body holds redefinitions only, found \"{s}\""),
                     )
@@ -1518,7 +1560,8 @@ impl Parser {
                         format!("write \":>> name = value\", not \"{s} name = value\""),
                         ":>>",
                         Applicability::MaybeIncorrect,
-                    ));
+                    ),
+                ));
             }
             if self.kerml && KERML_FEATURES.contains(&s.as_str()) {
                 self.bump();
@@ -1708,7 +1751,7 @@ impl Parser {
                 if !self.kerml && kind == "succession" && self.is_kw_at(1, "then") {
                     let span = self.span();
                     let d = self
-                        .err_code(
+                        .diag(
                             Code::SuccessionNeedsFirst,
                             "a succession names its source without \"first\"".into(),
                         )
@@ -1719,7 +1762,7 @@ impl Parser {
                             Applicability::MaybeIncorrect,
                         );
                     if !self.recover {
-                        return Err(d);
+                        return Err(Box::new(d));
                     }
                     self.faults.push(d);
                 }
@@ -1963,12 +2006,18 @@ impl Parser {
             match self.peek() {
                 Tok::Eof => {
                     let span = self.span();
-                    return Err(self
-                        .err_code(
+                    return Err(Box::new(
+                        self.diag(
                             Code::ExpectedToken,
                             "expected \";\" before the end of the file, in a statement".into(),
                         )
-                        .suggest(span, "write \";\" here", ";", Applicability::MaybeIncorrect));
+                        .suggest(
+                            span,
+                            "write \";\" here",
+                            ";",
+                            Applicability::MaybeIncorrect,
+                        ),
+                    ));
                 }
                 Tok::Punct(";") if depth == 0 => return Ok(()),
                 Tok::Punct("{") if depth == 0 => return Ok(()),
@@ -2456,6 +2505,13 @@ impl Parser {
     }
 
     fn expr_bp(&mut self, min_bp: u8) -> PResult<Expr> {
+        self.descend()?;
+        let r = self.expr_bp_at_depth(min_bp);
+        self.ascend();
+        r
+    }
+
+    fn expr_bp_at_depth(&mut self, min_bp: u8) -> PResult<Expr> {
         let mut lhs = self.unary()?;
         while let Some((op, lbp, rbp, classify)) = self.infix() {
             if lbp < min_bp {
@@ -2778,8 +2834,8 @@ impl Parser {
                 self.cur.bump();
                 Ok(())
             }
-            None => Err(self
-                .err_at(
+            None => Err(Box::new(
+                self.diag_at(
                     Code::UnclosedBlock,
                     self.eof.span,
                     format!("expected {close:?}, found end of file"),
@@ -2794,7 +2850,8 @@ impl Parser {
                     format!("write {close:?} here"),
                     close,
                     insert_applicability(close),
-                )),
+                ),
+            )),
         }
     }
 
@@ -2812,7 +2869,7 @@ impl Parser {
             // The member is whole, only its `;` is missing: report that
             // and go on at the next member, nothing is lost.
             let d = self.err_missing("\";\"");
-            self.faults.push(d);
+            self.faults.push(*d);
             Ok(())
         } else {
             Err(self.err_missing("\";\" or \"{\""))
@@ -2830,7 +2887,7 @@ impl Parser {
             if self.at_eof() {
                 let span = self.span();
                 let d = self
-                    .err_code(
+                    .diag(
                         Code::UnclosedBlock,
                         "expected \"}\", found end of file".into(),
                     )
@@ -2847,7 +2904,7 @@ impl Parser {
                     self.faults.push(d);
                     return Ok(());
                 }
-                return Err(d);
+                return Err(Box::new(d));
             }
             let before = self.pos();
             let span = self.span();
@@ -2858,7 +2915,7 @@ impl Parser {
                         if !self.recover {
                             return Err(d);
                         }
-                        self.faults.push(d);
+                        self.faults.push(*d);
                         self.bump();
                     } else {
                         el.members.push(m);
@@ -2869,7 +2926,7 @@ impl Parser {
                         return Err(d);
                     }
                     let fault = d.span.unwrap_or(span);
-                    self.faults.push(d);
+                    self.faults.push(*d);
                     let lost = self.skip_member(before, false);
                     el.members.push(self.poisoned_member(span, fault, lost));
                 }

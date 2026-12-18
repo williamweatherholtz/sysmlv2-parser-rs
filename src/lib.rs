@@ -24,5 +24,38 @@ mod stdlib_files;
 
 pub use ast::{Element, Model, QName, Span};
 pub use diag::{Applicability, Code, Diagnostic, Help, Note, Rule};
+pub use parser::MAX_DEPTH;
 pub use parser::{parse_file, parse_file_all};
 pub use render::render;
+
+/// The stack a thread needs to parse `MAX_DEPTH` levels in a debug build,
+/// with room to spare. Reserved, not committed: only the pages a parse
+/// touches cost memory.
+pub const STACK_SIZE: usize = 64 * 1024 * 1024;
+
+/// Run `f` on a thread with `STACK_SIZE` of stack. The parser is recursive,
+/// and the main thread of a Windows process has one mebibyte, which a
+/// nesting of about 150 levels fills. `scanml` runs every command through
+/// this, and a test that nests deep does the same.
+///
+/// # Panics
+///
+/// Panics when `f` panics, with the same payload.
+pub fn with_stack<T, F>(f: F) -> T
+where
+    F: FnOnce() -> T + Send + 'static,
+    T: Send + 'static,
+{
+    let handle = std::thread::Builder::new()
+        .name("scanml".into())
+        .stack_size(STACK_SIZE)
+        .spawn(f);
+    match handle {
+        Ok(h) => match h.join() {
+            Ok(v) => v,
+            Err(payload) => std::panic::resume_unwind(payload),
+        },
+        // No thread: run on the caller's stack rather than fail.
+        Err(_) => unreachable!("a thread with a fixed stack always starts"),
+    }
+}

@@ -22,7 +22,7 @@ fn show(d: &Diagnostic, path: &str, text: &str) -> String {
 fn syntax_fault(text: &str) -> Diagnostic {
     match parse_file("t.sysml", text) {
         Ok(_) => panic!("parsed: {text}"),
-        Err(e) => e,
+        Err(e) => *e,
     }
 }
 

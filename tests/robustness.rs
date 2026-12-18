@@ -8,8 +8,11 @@
     clippy::missing_panics_doc
 )]
 
-//! The parser never panics and always stops, on any input. Random bytes,
-//! random token soups and mutated real models all return Ok or Err.
+//! The parser never panics, never overflows its stack and always stops, on
+//! any input. Random bytes, random token soups and mutated real models all
+//! return Ok or Err. Nesting is bounded at `MAX_DEPTH`: the level past it
+//! is the fault `S009`, not a crash, and the bound fits the stack
+//! `with_stack` gives in a debug build.
 
 use std::panic::catch_unwind;
 
@@ -168,14 +171,76 @@ fn mutated_models_never_panic() {
     }
 }
 
-#[test]
-fn deep_nesting_does_not_overflow_at_corpus_depth() {
-    let depth = 200;
-    let src = format!(
+/// `depth` bodies nested under one package.
+fn nested_bodies(depth: usize) -> String {
+    format!(
         "package P {{ {}{} }}",
         "part p { ".repeat(depth),
         "}".repeat(depth)
-    );
-    no_panic(&src);
-    assert!(scanml::parse_file("deep.sysml", &src).is_ok());
+    )
+}
+
+/// `depth` parentheses nested in one value.
+fn nested_parens(depth: usize) -> String {
+    format!(
+        "package P {{ attribute a = {}1{}; }}",
+        "(".repeat(depth),
+        ")".repeat(depth)
+    )
+}
+
+#[test]
+fn deep_nesting_does_not_overflow_at_corpus_depth() {
+    // The release corpus nests ten levels deep. Twenty times that.
+    let src = nested_bodies(200);
+    scanml::with_stack(move || {
+        no_panic(&src);
+        assert!(scanml::parse_file("deep.sysml", &src).is_ok());
+    });
+}
+
+#[test]
+fn nesting_at_the_bound_parses_and_one_past_it_is_a_fault() {
+    scanml::with_stack(|| {
+        // The package is level one, so MAX_DEPTH - 1 bodies reach the bound.
+        let at = nested_bodies(scanml::MAX_DEPTH - 1);
+        assert!(scanml::parse_file("at.sysml", &at).is_ok());
+        let past = nested_bodies(scanml::MAX_DEPTH);
+        let e = scanml::parse_file("past.sysml", &past).unwrap_err();
+        assert_eq!(e.code, scanml::Code::TooDeep);
+        assert_eq!(e.message, "nesting is deeper than 512 levels");
+        // The recovering parse reports the level once and skips the group.
+        let (_, faults) = scanml::parse_file_all("past.sysml", &past);
+        assert_eq!(faults.len(), 1, "{faults:?}");
+        assert_eq!(faults[0].code, scanml::Code::TooDeep);
+    });
+}
+
+#[test]
+fn expression_nesting_counts_toward_the_bound() {
+    scanml::with_stack(|| {
+        // The package and the attribute are two levels, the value's own
+        // `expr_bp` a third, and each parenthesis one more.
+        let at = nested_parens(scanml::MAX_DEPTH - 3);
+        let r = scanml::parse_file("at.sysml", &at);
+        assert!(r.is_ok(), "{:?}", r.err());
+        let past = nested_parens(scanml::MAX_DEPTH - 2);
+        let e = scanml::parse_file("past.sysml", &past).unwrap_err();
+        assert_eq!(e.code, scanml::Code::TooDeep);
+    });
+}
+
+#[test]
+fn nesting_far_past_the_bound_is_a_fault_not_a_crash() {
+    scanml::with_stack(|| {
+        for src in [nested_bodies(100_000), nested_parens(100_000)] {
+            let e = scanml::parse_file("far.sysml", &src).unwrap_err();
+            assert_eq!(e.code, scanml::Code::TooDeep);
+            let (_, faults) = scanml::parse_file_all("far.sysml", &src);
+            assert!(
+                faults.iter().all(|d| d.code == scanml::Code::TooDeep),
+                "{faults:?}"
+            );
+        }
+    });
 }

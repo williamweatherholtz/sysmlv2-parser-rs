@@ -34,6 +34,7 @@ fn every_code() -> Vec<Code> {
         Code::SuccessionNeedsFirst,
         Code::UnclosedBlock,
         Code::ExpressionSyntax,
+        Code::TooDeep,
         Code::UnknownNamespace,
         Code::NoSuchMember,
         Code::UnresolvedName,
@@ -160,8 +161,10 @@ impl Drop for TempDir {
     }
 }
 
-fn parse(text: &str) -> Vec<String> {
-    ids(&scanml::parse_file_all("t.sysml", text).1)
+/// On a thread with room for `MAX_DEPTH`: the `S009` example nests past
+/// what a test thread's stack holds.
+fn parse(text: &'static str) -> Vec<String> {
+    scanml::with_stack(move || ids(&scanml::parse_file_all("t.sysml", text).1))
 }
 
 /// As `scanml resolve <file>`: the standard library loaded, expressions

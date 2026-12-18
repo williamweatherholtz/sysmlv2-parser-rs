@@ -72,6 +72,7 @@ impl Explanation {
             | Code::UnclosedString
             | Code::UnclosedQuotedName
             | Code::UnexpectedChar
+            | Code::TooDeep
             | Code::ExpectedToken
             | Code::UnexpectedToken
             | Code::KeywordAsName
@@ -159,7 +160,7 @@ const fn policy(r: Rule) -> Code {
 
 /// The entries. Each `failing` text was run through the release binary
 /// before it was written down, and the test suite runs it again.
-static ENTRIES: [Explanation; 37] = [
+static ENTRIES: [Explanation; 38] = [
     Explanation {
         code: Code::UnclosedNote,
         title: "a multiline note never closes",
@@ -262,6 +263,14 @@ static ENTRIES: [Explanation; 37] = [
         why: "a value, a constraint body, a guard or a bound is an expression under the KerMLExpressions.xtext grammar: every operator at its precedence, literals with units, feature chains, invocations and bodies. A binary operator needs an operand on each side. The fault is reported inside the expression, where the operand is missing.",
         failing: "package P { attribute a = 1; attribute x = a +; }",
         fixed: "package P { attribute a = 1; attribute x = a + 1; }",
+        policy: None,
+    },
+    Explanation {
+        code: Code::TooDeep,
+        title: "nesting deeper than the parser follows",
+        why: "the parser is recursive, one frame per `{`, `(` or `[` level, and a recursion without a bound ends in a stack overflow, which no diagnostic can report. `MAX_DEPTH` bounds it at 512 levels, counted over bodies and expressions together. The release corpus nests ten levels deep. The fault is reported at the token that opens the level past the bound, and the group under it is skipped whole.",
+        failing: include_str!("../tests/fixtures/too_deep.sysml"),
+        fixed: "package P { part p { part q; } }",
         policy: None,
     },
     Explanation {

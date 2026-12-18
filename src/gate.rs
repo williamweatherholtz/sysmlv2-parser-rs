@@ -152,7 +152,7 @@ pub fn run(
         if first {
             match parse_file(&s.path, &s.text) {
                 Ok(m) => models.push(m),
-                Err(e) => return vec![e],
+                Err(e) => return vec![*e],
             }
         } else {
             let (m, f) = parse_file_all(&s.path, &s.text);

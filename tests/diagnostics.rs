@@ -24,7 +24,7 @@ fn src(path: &str, text: &str) -> Source {
 fn parse_fault(text: &str) -> Diagnostic {
     match parse_file("t.sysml", text) {
         Ok(_) => panic!("parsed: {text}"),
-        Err(e) => e,
+        Err(e) => *e,
     }
 }
 
@@ -242,6 +242,31 @@ fn a_plain_miss_in_a_scope_without_a_broken_import_has_no_note() {
     assert!(out[0].notes.is_empty());
     // Nothing in scope is near "Widget", so there is no help either.
     assert!(out[0].helps.is_empty(), "{}", out[0]);
+}
+
+#[test]
+fn a_plain_miss_near_a_name_in_scope_is_reported_under_a_failed_import() {
+    // "Vehicel" is one edit from "Vehicle", which is in scope. The likelier
+    // cause is the spelling, so the miss is reported with the similar name
+    // as help, and the failed import stays a note on it. "Widget" is near
+    // nothing and stays hidden.
+    let text = "package P { part def Vehicle; private import Nowhere::*; part v : Vehicel; part w : Widget; }";
+    let out = resolve(&[("m.sysml", text)]);
+    let codes: Vec<Code> = out.iter().map(|d| d.code).collect();
+    assert_eq!(
+        codes,
+        [Code::UnresolvedImport, Code::UnresolvedName],
+        "{out:?}"
+    );
+    assert_eq!(out[1].message, "unresolved name \"Vehicel\"");
+    assert_eq!(out[1].helps.len(), 1, "{out:?}");
+    assert_eq!(out[1].helps[0].text, "a similar name is in scope: Vehicle");
+    assert_eq!(out[1].helps[0].replacement.as_deref(), Some("Vehicle"));
+    assert_eq!(out[1].notes.len(), 1, "{out:?}");
+    assert_eq!(
+        out[1].notes[0].text,
+        "maybe from this import, which names nothing: \"Nowhere\""
+    );
 }
 
 #[test]
@@ -927,4 +952,22 @@ fn no_message_proposes_a_fix() {
             assert!(!d.message.contains(w), "{w:?} in message: {d}");
         }
     }
+}
+
+#[test]
+fn s009_marks_the_token_that_opens_the_level_past_the_bound() {
+    scanml::with_stack(|| {
+        let depth = scanml::MAX_DEPTH;
+        let text = format!(
+            "package P {{\n{}{}}}\n",
+            "part p {\n".repeat(depth),
+            "}\n".repeat(depth)
+        );
+        let e = parse_file("t.sysml", &text).unwrap_err();
+        assert_eq!(e.code.id(), "S009");
+        // Line 1 is the package, lines 2 to 513 open the parts. The part on
+        // line 513 is level 513.
+        assert_eq!(e.span.map(|s| s.line), Some(depth + 1));
+        assert_eq!(e.message, "nesting is deeper than 512 levels");
+    });
 }

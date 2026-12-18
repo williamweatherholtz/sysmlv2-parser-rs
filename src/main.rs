@@ -45,6 +45,13 @@ fn take_short(args: &[String]) -> (bool, Vec<String>) {
 }
 
 fn main() -> ExitCode {
+    // The parser is recursive. The main thread of a Windows process has one
+    // mebibyte of stack, which about 150 nesting levels fill. Every command
+    // runs on a thread with room for `MAX_DEPTH`.
+    scanml::with_stack(run)
+}
+
+fn run() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("version" | "--version" | "-V") => {
