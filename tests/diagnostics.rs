@@ -971,3 +971,17 @@ fn s009_marks_the_token_that_opens_the_level_past_the_bound() {
         assert_eq!(e.message, "nesting is deeper than 512 levels");
     });
 }
+
+#[test]
+fn a_byte_order_mark_is_not_a_character_and_takes_no_column() {
+    let m = parse_file("t.sysml", "\u{feff}package P { part p : Nope; }").expect("parses");
+    assert_eq!(m.roots.len(), 1);
+    assert_eq!(m.roots[0].span.line, 1);
+    assert_eq!(m.roots[0].span.col, 1, "the first token is at column 1");
+    let e = parse_fault("\u{feff}package P { part a : ; }");
+    assert_eq!(
+        e.span.map(|s| s.col),
+        Some(22),
+        "columns count from the text, not the mark"
+    );
+}

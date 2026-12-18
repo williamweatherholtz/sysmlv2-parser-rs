@@ -1526,14 +1526,16 @@ impl Parser {
             if s == "use" && self.is_kw_at(1, "case") {
                 self.bump();
                 self.bump();
-                return self.after_kind(el, "use case", parent_kind);
+                self.after_kind(&mut el, "use case", parent_kind)?;
+                return Ok(el);
             }
             if s == "enum" && !self.is_kw_at(1, "def") && !el.prefixes.is_empty() {
                 // `enum` as a prefix is unusual; treat as the kind word.
             }
             if DEF_KINDS.contains(&s.as_str()) && self.is_kw_at(1, "def") {
                 self.bump();
-                return self.after_kind(el, &s, parent_kind);
+                self.after_kind(&mut el, &s, parent_kind)?;
+                return Ok(el);
             }
             // KerML kind words are names in a SysML file: `inout ref type : T;`.
             if self.kerml && KERML_CLASSIFIERS.contains(&s.as_str()) {
@@ -1541,9 +1543,9 @@ impl Parser {
                 if s == "assoc" {
                     self.eat_kw("struct");
                 }
-                let mut el = el;
                 el.kind = Kind::Definition(s.clone());
-                return self.after_kind_classifier(el, parent_kind);
+                self.after_kind_classifier(&mut el, parent_kind)?;
+                return Ok(el);
             }
             if parent_kind == Some("metadata usage")
                 && s != "ref"
@@ -1565,14 +1567,17 @@ impl Parser {
             }
             if self.kerml && KERML_FEATURES.contains(&s.as_str()) {
                 self.bump();
-                return self.after_kind(el, &s, parent_kind);
+                self.after_kind(&mut el, &s, parent_kind)?;
+                return Ok(el);
             }
             if USAGE_KINDS.contains(&s.as_str()) {
                 self.bump();
                 if s == "succession" && self.eat_kw("flow") {
-                    return self.after_kind(el, "succession flow", parent_kind);
+                    self.after_kind(&mut el, "succession flow", parent_kind)?;
+                    return Ok(el);
                 }
-                return self.after_kind(el, &s, parent_kind);
+                self.after_kind(&mut el, &s, parent_kind)?;
+                return Ok(el);
             }
             if RELATIONSHIPS.contains(&s.as_str()) && el.prefixes.iter().all(|p| p.starts_with('#'))
             {
@@ -1589,12 +1594,14 @@ impl Parser {
             // `in redefines ifTest;`: a relation word opens the relations of
             // an unnamed usage.
             if self.is_relation_word(w) && !matches!(w.as_str(), "then" | "first") {
-                return self.after_kind(el, "", parent_kind);
+                self.after_kind(&mut el, "", parent_kind)?;
+                return Ok(el);
             }
         }
         // `<o2> Oxygen;`, `#tag <'OBJ-1'> 'Name' { }`: a short name, then the name.
         if self.is_punct("<") && matches!(self.peek_at(1), Tok::Ident(_) | Tok::Quoted(_)) {
-            return self.after_kind(el, "", parent_kind);
+            self.after_kind(&mut el, "", parent_kind)?;
+            return Ok(el);
         }
         if matches!(self.peek(), Tok::Ident(_) | Tok::Quoted(_)) {
             let usage_follows = matches!(
@@ -1603,7 +1610,8 @@ impl Parser {
             ) || self.is_kw_at(1, "default")
                 || self.is_kw_at(1, "defined");
             if usage_follows || !expression_allowed {
-                return self.after_kind(el, "", parent_kind);
+                self.after_kind(&mut el, "", parent_kind)?;
+                return Ok(el);
             }
         }
 
@@ -1612,7 +1620,8 @@ impl Parser {
         if matches!(self.peek(), Tok::Punct(":>>" | ":>" | "::>" | "="))
             || (!el.prefixes.is_empty() && matches!(self.peek(), Tok::Punct("{" | ";" | ":" | "=")))
         {
-            return self.after_kind(el, "", parent_kind);
+            self.after_kind(&mut el, "", parent_kind)?;
+            return Ok(el);
         }
 
         if expression_allowed {
@@ -1631,9 +1640,9 @@ impl Parser {
     /// A `KerML` classifier: the kind is set, no `def` keyword follows.
     fn after_kind_classifier(
         &mut self,
-        el: Element,
+        el: &mut Element,
         parent_kind: Option<&str>,
-    ) -> PResult<Element> {
+    ) -> PResult<()> {
         let kind = match &el.kind {
             Kind::Definition(k) => k.clone(),
             _ => String::new(),
@@ -1679,24 +1688,26 @@ impl Parser {
         }
     }
 
-    /// The part of a definition or usage after its kind word.
+    /// The part of a definition or usage after its kind word. The element
+    /// stays with the caller: a body level holds one `Element`, not a copy
+    /// in every frame of the descent.
     fn after_kind(
         &mut self,
-        el: Element,
+        el: &mut Element,
         kind: &str,
         parent_kind: Option<&str>,
-    ) -> PResult<Element> {
+    ) -> PResult<()> {
         let is_def = self.eat_kw("def");
         self.after_kind_inner(el, kind, is_def, parent_kind)
     }
 
     fn after_kind_inner(
         &mut self,
-        mut el: Element,
+        el: &mut Element,
         kind: &str,
         is_def: bool,
         parent_kind: Option<&str>,
-    ) -> PResult<Element> {
+    ) -> PResult<()> {
         el.kind = if is_def {
             Kind::Definition(kind.to_string())
         } else {
@@ -1779,22 +1790,24 @@ impl Parser {
                     }
                     el.name = Some(self.name_with_short()?);
                     el.short_name = self.last_short.take();
-                    self.take_name_span(&mut el);
+                    self.take_name_span(el);
                 }
             }
         } else if self.is_punct("<") {
             el.name = Some(self.name_with_short()?);
             el.short_name = self.last_short.take();
-            self.take_name_span(&mut el);
+            self.take_name_span(el);
         } else {
             el.span = self.since(el.span);
         }
 
-        if let Err(d) = self.after_name(&mut el, is_def, parent_kind) {
-            self.partial = Some(el);
+        if let Err(d) = self.after_name(el, is_def, parent_kind) {
+            // The header parsed: keep it, poisoned, so its names resolve.
+            let span = el.span;
+            self.partial = Some(std::mem::replace(el, Element::new(Kind::Skipped, span)));
             return Err(d);
         }
-        Ok(el)
+        Ok(())
     }
 
     /// The rest of a declaration after its name: relations, an owned end

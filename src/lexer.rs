@@ -150,7 +150,13 @@ const fn one_char(p: Span) -> Span {
 
 /// Split a source text into tokens. The last token is always `Tok::Eof`.
 pub fn lex(src: &str) -> Result<Vec<Token>, LexError> {
-    let chars: Vec<char> = src.chars().collect();
+    // A byte order mark from a Windows editor is not part of the text.
+    // Editors count columns after it, so it is dropped before the walk.
+    let chars: Vec<char> = src
+        .strip_prefix('\u{feff}')
+        .unwrap_or(src)
+        .chars()
+        .collect();
     let mut out = Vec::new();
     let mut cur = Cursor {
         chars: &chars,
