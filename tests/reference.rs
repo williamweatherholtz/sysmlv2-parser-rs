@@ -79,7 +79,7 @@ fn a_private_import_is_not_re_exported() {
                package B { private import A::*; attribute x : Real; part p : P; }";
     assert_eq!(
         unresolved(&[("v1.sysml", src)]),
-        vec!["unresolved name Real"]
+        vec!["unresolved name \"Real\""]
     );
 }
 
@@ -119,7 +119,7 @@ fn a_bare_accept_names_the_payload_type() {
         "package V { state def S { state a; state b; transition first a accept nope then b; } }";
     assert_eq!(
         unresolved(&[("v2.sysml", src)]),
-        vec!["unresolved name nope"]
+        vec!["unresolved name \"nope\""]
     );
     let ok = "package V { attribute def Sig; state def S { state a; state b; transition first a accept Sig then b; } }";
     assert_eq!(unresolved(&[("ok.sysml", ok)]), Vec::<String>::new());
@@ -193,7 +193,7 @@ fn an_untyped_usage_bound_to_a_feature_has_that_features_members() {
         }\n}";
     assert_eq!(
         unresolved(&[("e1.sysml", src)]),
-        vec!["grind has no member nope"]
+        vec!["\"grind\" has no member \"nope\""]
     );
 }
 
@@ -217,7 +217,7 @@ fn a_connector_end_has_the_members_of_what_it_connects() {
         }\n}";
     assert_eq!(
         unresolved(&[("e2.sysml", src)]),
-        vec!["source has no member nope"]
+        vec!["\"source\" has no member \"nope\""]
     );
 }
 
@@ -237,7 +237,7 @@ fn a_declared_end_binds_in_declaration_order() {
         }\n}";
     assert_eq!(
         unresolved(&[("d.sysml", src)]),
-        vec!["a has no member nope"]
+        vec!["\"a\" has no member \"nope\""]
     );
 }
 
@@ -253,8 +253,8 @@ fn a_root_package_may_not_shadow_a_standard_library_package() {
     assert_eq!(
         out,
         vec![
-            "root package Ports shadows the standard library package",
-            "root package Connections shadows the standard library package",
+            "root package \"Ports\" shadows the standard library package",
+            "root package \"Connections\" shadows the standard library package",
         ]
     );
     assert_eq!(
@@ -276,7 +276,7 @@ fn a_statement_target_must_be_a_usage() {
         part def Q { satisfy R; }\n}";
     assert_eq!(
         unresolved(&[("s.sysml", src)]),
-        vec!["R names a definition, a statement target must be a usage"]
+        vec!["\"R\" names a definition, a statement target must be a usage"]
     );
 }
 
@@ -287,7 +287,7 @@ fn a_render_target_must_resolve() {
     let src = "package V { view def A { render Nowhere::asSatisfactionMatrix; } view def B { render Views::asTreeDiagram; } }";
     assert_eq!(
         unresolved(&[("r.sysml", src)]),
-        vec!["namespace Nowhere is not defined in any file or library: 1 reference"]
+        vec!["namespace \"Nowhere\" is not defined in any file or library: 1 reference"]
     );
 }
 
@@ -296,7 +296,7 @@ fn an_expose_target_must_resolve() {
     let src = "package V { part def P; view v { expose P; expose Nope; } }";
     assert_eq!(
         unresolved(&[("x.sysml", src)]),
-        vec!["unresolved name Nope"]
+        vec!["unresolved name \"Nope\""]
     );
 }
 

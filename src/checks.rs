@@ -62,7 +62,7 @@ pub fn run(models: &[Model], policy: &Policy) -> Vec<Diagnostic> {
                                     m,
                                     el,
                                     format!(
-                                        "{} is not covered by a {} statement",
+                                        "\"{}\" is not covered by any \"{}\" statement",
                                         el.name.clone().unwrap_or_default(),
                                         c.by
                                     ),
@@ -115,7 +115,10 @@ pub fn run(models: &[Model], policy: &Policy) -> Vec<Diagnostic> {
             faults.push(Diagnostic::file(
                 Code::Config,
                 "",
-                format!("the policy names {}, which is not in the model", c.every),
+                format!(
+                    "the policy names \"{}\", which is not in the model",
+                    c.every
+                ),
             ));
             continue;
         }
@@ -164,7 +167,7 @@ fn check_name(rules: &NamingRules, m: &Model, el: &Element, faults: &mut Vec<Dia
             rule(Rule::Naming),
             m,
             el,
-            format!("name {name} is not {form}"),
+            format!("name \"{name}\" is not {form}"),
         ));
     }
 }
@@ -333,7 +336,7 @@ fn check_expression(
                     rule(Rule::Expressions),
                     m,
                     el,
-                    format!("operator {op} is not allowed in content expressions"),
+                    format!("operator \"{op}\" is not allowed in content expressions"),
                 ));
             }
         }
@@ -351,7 +354,7 @@ fn check_expression(
                     rule(Rule::Expressions),
                     m,
                     el,
-                    format!("function {written} is not allowed in content expressions"),
+                    format!("function \"{written}\" is not allowed in content expressions"),
                 ));
             }
         }
@@ -388,7 +391,7 @@ fn check_library_element(
     match &el.kind {
         Kind::Definition(k) if k == "metadata" && !policy.library.metadata => {
             if !policy.library.metadata_exceptions.contains(&path) {
-                faults.push(fault(rule(Rule::Metadata), m, el, format!("metadata definition {path} is not allowed, the policy names the exceptions")));
+                faults.push(fault(rule(Rule::Metadata), m, el, format!("metadata definition \"{path}\" is not allowed, the policy names the exceptions")));
             }
         }
         // A definition that specializes an approved connection is approved
@@ -409,7 +412,7 @@ fn check_library_element(
                 m,
                 el,
                 format!(
-                    "{k} definition {path} is not an approved connection, add it to the policy"
+                    "{k} definition \"{path}\" is not an approved connection, add it to the policy"
                 ),
             ));
         }
@@ -474,7 +477,7 @@ fn check_content_element(
                         m,
                         el,
                         format!(
-                            "{k} {} carries no type",
+                            "{k} \"{}\" carries no type",
                             el.name.clone().unwrap_or_default()
                         ),
                     ));
@@ -487,7 +490,7 @@ fn check_content_element(
                             rule(Rule::TypedByLibrary),
                             m,
                             el,
-                            format!("type {} is not in a library package", t.name.text()),
+                            format!("type \"{}\" is not in a library package", t.name.text()),
                         ));
                     }
                     if !c.types.is_empty() {
@@ -503,7 +506,7 @@ fn check_content_element(
                                 m,
                                 el,
                                 format!(
-                                    "type {} is not in the policy's list of types",
+                                    "type \"{}\" is not in the policy's list of types",
                                     t.name.text()
                                 ),
                             ));
@@ -523,7 +526,7 @@ fn check_content_element(
                         m,
                         el,
                         format!(
-                            "requirement {} holds no constraint",
+                            "requirement \"{}\" holds no constraint",
                             el.name.clone().unwrap_or_default()
                         ),
                     ));
@@ -634,7 +637,7 @@ fn check_connection(
             m,
             el,
             format!(
-                "connection type {} is not an approved connection",
+                "connection type \"{}\" is not an approved connection",
                 t.name.text()
             ),
         ));
@@ -656,7 +659,7 @@ fn check_connection(
                 Code::Config,
                 m,
                 el,
-                format!("the policy names {want}, which is not in the model"),
+                format!("the policy names \"{want}\", which is not in the model"),
             ));
             continue;
         };
@@ -668,7 +671,7 @@ fn check_connection(
                 rule(Rule::Connections),
                 m,
                 el,
-                format!("connection end {} names nothing", end.name.text()),
+                format!("connection end \"{}\" names nothing", end.name.text()),
             ));
             continue;
         };
@@ -679,7 +682,7 @@ fn check_connection(
                 rule(Rule::Connections),
                 m,
                 el,
-                format!("connection end {} is not a {want}", end.name.text()),
+                format!("connection end \"{}\" is not a \"{want}\"", end.name.text()),
             ));
         }
     }

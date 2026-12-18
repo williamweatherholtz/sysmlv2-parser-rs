@@ -2326,7 +2326,7 @@ impl Parser {
                         } else {
                             return Err(self.err_code(
                                 Code::ExpressionSyntax,
-                                "`.metadata` needs an element reference".into(),
+                                "\".metadata\" needs an element reference".into(),
                             ));
                         }
                     }

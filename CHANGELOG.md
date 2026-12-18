@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- A wording contract for every diagnostic message and note, `src/wording.rs`: lowercase start, no final punctuation, no question mark, no double space, no banned word, names and tokens in double quotes, one term for one thing. The constructors of `Diagnostic` assert it in a debug build, so every test run checks every message. `tests/wording.rs` holds a case per rule and a probe through parse, resolve and gate. `docs/wording.md` states the rules and the term choices. Messages that named an identifier bare now quote it: `"ISQ" has no member "x"`, `unresolved name "x"`, `import "X" names nothing`, `part "p" carries no type`. Codes and meaning are unchanged.
+
 - Community models, third pass, twelve more repositories, 469 files, each gap proved against the pilot: a KerML kind or relation word such as `type` or `inverse` is a name in a SysML file. A flow end and an expression segment may be qualified, `flow a::b to c::d`, `cu.charging::a`. A metadata prefix takes a short name without a kind word, `#SO <'OBJ-B1'> 'Market Leader' { }`.
 - Fault `N006`, the pilot's accessibility rule `FeatureUtil.canAccess`: a feature named with `::` through a usage or a definition, in an expression or a flow end, must be reached through the context, a scope that encloses it, a base of one of those, or the type of an enclosing invocation. An enumeration value, a variant and a nested definition are exempt, so are the operand of `meta`, a metadata access and a `filter`.
 - A redefinition under a scope whose base chain has an unresolved typing is not reported: the broken base is the root cause. DE4SDV with its libraries drops from 1414 faults to 586.

@@ -175,7 +175,7 @@ fn an_unknown_namespace_is_reported_once_with_the_count() {
     assert_eq!(d.code, Code::UnknownNamespace);
     assert_eq!(
         d.message,
-        "namespace Nowhere is not defined in any file or library: 3 references"
+        "namespace \"Nowhere\" is not defined in any file or library: 3 references"
     );
     assert_eq!(d.span, at(1, 22));
     // The other two references are notes.
@@ -212,7 +212,7 @@ fn an_import_that_names_nothing_is_a_root_cause() {
         ],
         "{out:?}"
     );
-    assert_eq!(out[0].message, "import names nothing: Nowhere");
+    assert_eq!(out[0].message, "import \"Nowhere\" names nothing");
     // Each plain miss points back at the import.
     for d in &out[1..] {
         assert_eq!(d.notes.len(), 1, "{d}");
@@ -262,7 +262,10 @@ fn a_missing_member_names_the_longest_prefix_that_resolves() {
     let msgs: Vec<String> = out.iter().map(|d| d.message.clone()).collect();
     assert_eq!(
         msgs,
-        ["A::B has no member Nope", "A has no member Nope"],
+        [
+            "\"A::B\" has no member \"Nope\"",
+            "\"A\" has no member \"Nope\""
+        ],
         "{out:?}"
     );
     assert!(out.iter().all(|d| d.code == Code::NoSuchMember));
@@ -274,7 +277,7 @@ fn a_missing_chain_member_names_the_feature_that_lacks_it() {
     let out = resolve(&[("m.sysml", text)]);
     assert_eq!(out.len(), 1, "{out:?}");
     assert_eq!(out[0].code, Code::NoSuchMember);
-    assert_eq!(out[0].message, "car.engine has no member nope");
+    assert_eq!(out[0].message, "\"car.engine\" has no member \"nope\"");
 }
 
 #[test]
@@ -283,7 +286,7 @@ fn a_standard_library_member_that_does_not_exist_is_a_missing_member() {
     let out = resolve(&[("m.sysml", text)]);
     assert_eq!(out.len(), 1, "{out:?}");
     assert_eq!(out[0].code, Code::NoSuchMember);
-    assert_eq!(out[0].message, "ScalarValues has no member Nope");
+    assert_eq!(out[0].message, "\"ScalarValues\" has no member \"Nope\"");
 }
 
 #[test]
@@ -543,7 +546,7 @@ fn a_redefinition_of_a_misspelt_feature_is_refused_when_checked() {
     assert!(resolve(&[("m.sysml", text)]).is_empty(), "off by default");
     let out = resolve_redef(&[("m.sysml", text)]);
     assert_eq!(out.len(), 1, "{out:?}");
-    assert_eq!(out[0].message, "unresolved name mas");
+    assert_eq!(out[0].message, "unresolved name \"mas\"");
 }
 
 #[test]
@@ -558,7 +561,7 @@ fn a_redefinition_under_an_unresolved_type_is_not_reported_twice() {
         "package P { part v : Nowhere { attribute :>> mass = 1; attribute :>> other = 2; } }";
     let out = resolve_redef(&[("m.sysml", text)]);
     assert_eq!(out.len(), 1, "{out:?}");
-    assert_eq!(out[0].message, "unresolved name Nowhere");
+    assert_eq!(out[0].message, "unresolved name \"Nowhere\"");
 }
 
 #[test]
@@ -574,7 +577,7 @@ fn a_bare_variant_names_a_usage_in_scope() {
     let bad = "package P { part def E { port p; } variation part def Choices :> E { variant nowhere { port :>> p; } } }";
     let out = resolve_redef(&[("m.sysml", bad)]);
     assert_eq!(out.len(), 1, "{out:?}");
-    assert_eq!(out[0].message, "unresolved name nowhere");
+    assert_eq!(out[0].message, "unresolved name \"nowhere\"");
 }
 
 #[test]

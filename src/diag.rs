@@ -6,6 +6,7 @@
 //! message is for people and may change. The code never changes meaning.
 
 use crate::ast::Span;
+use crate::wording;
 use std::fmt;
 
 /// The policy rule a fault belongs to. The name is the policy key.
@@ -208,11 +209,13 @@ impl Diagnostic {
     /// A diagnostic at a place.
     #[must_use]
     pub fn at(code: Code, path: impl Into<String>, span: Span, message: impl Into<String>) -> Self {
+        let message = message.into();
+        debug_check(&message);
         Diagnostic {
             code,
             path: path.into(),
             span: Some(span),
-            message: message.into(),
+            message,
             notes: Vec::new(),
         }
     }
@@ -220,11 +223,13 @@ impl Diagnostic {
     /// A diagnostic for a file as a whole, or for no file.
     #[must_use]
     pub fn file(code: Code, path: impl Into<String>, message: impl Into<String>) -> Self {
+        let message = message.into();
+        debug_check(&message);
         Diagnostic {
             code,
             path: path.into(),
             span: None,
-            message: message.into(),
+            message,
             notes: Vec::new(),
         }
     }
@@ -232,10 +237,12 @@ impl Diagnostic {
     /// Add a note at a place.
     #[must_use]
     pub fn note(mut self, path: impl Into<String>, span: Span, text: impl Into<String>) -> Self {
+        let text = text.into();
+        debug_check(&text);
         self.notes.push(Note {
             path: path.into(),
             span: Some(span),
-            text: text.into(),
+            text,
         });
         self
     }
@@ -243,10 +250,12 @@ impl Diagnostic {
     /// Add a note without a place.
     #[must_use]
     pub fn note_text(mut self, text: impl Into<String>) -> Self {
+        let text = text.into();
+        debug_check(&text);
         self.notes.push(Note {
             path: String::new(),
             span: None,
-            text: text.into(),
+            text,
         });
         self
     }
@@ -255,6 +264,15 @@ impl Diagnostic {
     #[must_use]
     pub fn place(&self) -> String {
         place(&self.path, self.span)
+    }
+}
+
+/// In a debug build, a message or note that breaks the wording contract
+/// panics at construction, so every test run checks every message. A
+/// release build skips the check.
+fn debug_check(text: &str) {
+    if let Err(reason) = wording::check(text) {
+        debug_assert!(false, "wording: {reason}: {text:?}");
     }
 }
 

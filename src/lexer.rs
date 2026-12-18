@@ -287,7 +287,7 @@ pub fn lex(src: &str) -> Result<Vec<Token>, LexError> {
                 return Err(LexError {
                     code: Code::UnexpectedChar,
                     span,
-                    message: format!("unexpected character {c:?}"),
+                    message: format!("unexpected character \"{}\"", c.escape_default()),
                 });
             }
         }

@@ -261,7 +261,7 @@ fn check_root_names(models: &[Model]) -> Vec<Diagnostic> {
                         Code::Policy(Rule::RootNames),
                         m.path.clone(),
                         r.span,
-                        format!("root package {n} is already defined in {first}"),
+                        format!("root package \"{n}\" is already defined in {first}"),
                     ));
                 } else {
                     seen.insert(n.clone(), m.path.clone());
@@ -294,7 +294,7 @@ pub fn check_append_only(path: &str, diff: &str) -> Vec<Diagnostic> {
                 Code::Policy(Rule::AppendOnly),
                 path,
                 format!(
-                    "append-only, a line was removed or changed: {}",
+                    "append-only, a line was removed or changed: {:?}",
                     String::from_utf8_lossy(kept)
                 ),
             ));
