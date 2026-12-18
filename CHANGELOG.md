@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- A source line longer than `render::MAX_LINE`, 100 characters, is shown as a window of 100 around the spans on it, `...` at each cut end, the marks moved with it. A line at the limit is shown whole.
+
 - A byte order mark at the start of a file is dropped before the lexer walks the text. It was `L005 unexpected character "\u{feff}"`. Columns count from the first character of the text, as editors count them.
 - The declaration chain of the parser, `after_kind`, `after_kind_classifier` and `after_kind_inner`, takes the element by `&mut` and returns `()`. A body level holds one `Element` in `feature`, not a copy in each frame. Measured on a one mebibyte thread, a release build now follows 157 nested bodies where it followed 148, a debug build 29 where it followed 28. The rest of the 7 KiB a level costs sits in the dispatch frames: `member` 1.8 KiB, `feature` 1.5 KiB, `body` 1.3 KiB, `scan_targets` and `relationship` over 3 KiB each when a statement is on the path.
 

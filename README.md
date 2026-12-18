@@ -243,7 +243,7 @@ Every fault is one `Diagnostic`: a stable code, a place, a message for people, n
 
 A place is a span: a start line and column and an end, both from 1, the end one past the last character. A token, a name as written, and the header of an element from its first prefix word through its name each carry their span. A fault marks the smallest span that shows it: a typing fault the type name, an unresolved import the imported path, a policy fault the element name, a missing token the point right after the token it belongs to.
 
-`scanml` prints each fault around the user's own code. The header line names the place and the code. The source line of every place the fault names follows, with carets under the primary span and the message, and dashes under each note and its text, in source order. A note in another file gets its own excerpt after a `::: path` line. A tab counts as one column.
+`scanml` prints each fault around the user's own code. The header line names the place and the code. The source line of every place the fault names follows, with carets under the primary span and the message, and dashes under each note and its text, in source order. A note in another file gets its own excerpt after a `::: path` line. A tab counts as one column. A source line over 100 characters shows a window of 100 around its spans, with `...` at each cut end.
 
 ```
 imp.sysml:3:12: [N003] unresolved name Widget

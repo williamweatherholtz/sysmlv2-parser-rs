@@ -8,11 +8,17 @@
 //! its tabs, so the marks line up whatever the tab width. A span that
 //! crosses lines is marked from its start to the end of its first line. A
 //! point is marked with one character. A place whose source cannot be read
-//! falls back to the compact `note:` line.
+//! falls back to the compact `note:` line. A source line longer than
+//! `MAX_LINE` characters is trimmed to a window around the spans on it,
+//! with `...` at each cut end, so a long line stays readable.
 
 use crate::ast::Span;
 use crate::diag::Diagnostic;
 use std::fmt::Write as _;
+
+/// The widest source line shown whole. A longer line shows a window of
+/// this many characters around its spans, `...` included.
+pub const MAX_LINE: usize = 100;
 
 struct Label<'a> {
     path: &'a str,
@@ -89,16 +95,25 @@ pub fn render(d: &Diagnostic, source: impl Fn(&str) -> Option<String>) -> String
                 i = i.saturating_add(1);
                 continue;
             };
-            if src.is_empty() {
+            let on_line: Vec<&Label<'_>> = here
+                .iter()
+                .skip(i)
+                .take_while(|l| l.span.line == line)
+                .copied()
+                .collect();
+            let view = window(src, &on_line);
+            if view.shown.is_empty() {
                 let _ = write!(out, "\n{line:>width$} |");
             } else {
-                let _ = write!(out, "\n{line:>width$} | {src}");
+                let _ = write!(out, "\n{line:>width$} | {}{}", view.shown, view.suffix);
             }
-            while let Some(l) = here.get(i) {
-                if l.span.line != line {
-                    break;
-                }
-                let _ = write!(out, "\n{pad} | {}", marker(src, l.span, l.text, l.primary));
+            for l in &on_line {
+                let span = view.shift(l.span);
+                let _ = write!(
+                    out,
+                    "\n{pad} | {}",
+                    marker(&view.shown, span, l.text, l.primary)
+                );
                 i = i.saturating_add(1);
             }
         }
@@ -119,6 +134,102 @@ pub fn render(d: &Diagnostic, source: impl Fn(&str) -> Option<String>) -> String
         }
     }
     out
+}
+
+/// The part of a source line that is shown: the text with a `...` prefix
+/// when its start is cut, the suffix when its end is cut, and the number
+/// of characters cut before it.
+struct View {
+    shown: String,
+    suffix: &'static str,
+    cut: usize,
+}
+
+impl View {
+    /// `span` moved onto the shown text: its columns count from the first
+    /// shown character, after the `...` when there is one.
+    fn shift(&self, span: Span) -> Span {
+        let prefix = if self.cut > 0 { 3 } else { 0 };
+        let col = span
+            .col
+            .saturating_sub(self.cut)
+            .saturating_add(prefix)
+            .max(1);
+        let end_col = span
+            .end_col
+            .saturating_sub(self.cut)
+            .saturating_add(prefix)
+            .max(col);
+        Span {
+            line: span.line,
+            col,
+            end_line: span.end_line,
+            end_col,
+        }
+    }
+}
+
+/// `src` whole when it fits `MAX_LINE`, else a window of `MAX_LINE`
+/// characters that holds the spans of `labels`, centred on them when they
+/// leave room, and cut with `...` at each end that is not the line's own.
+fn window(src: &str, labels: &[&Label<'_>]) -> View {
+    let chars: Vec<char> = src.chars().collect();
+    let len = chars.len();
+    if len <= MAX_LINE {
+        return View {
+            shown: src.to_string(),
+            suffix: "",
+            cut: 0,
+        };
+    }
+    let lo = labels
+        .iter()
+        .map(|l| l.span.col.saturating_sub(1))
+        .min()
+        .unwrap_or(0)
+        .min(len);
+    let hi = labels
+        .iter()
+        .map(|l| {
+            if l.span.end_line > l.span.line {
+                len
+            } else {
+                l.span.end_col.saturating_sub(1).max(l.span.col)
+            }
+        })
+        .max()
+        .unwrap_or(lo)
+        .clamp(lo, len);
+    // Room for the text between the two `...`.
+    let room = MAX_LINE.saturating_sub(6);
+    let need = hi.saturating_sub(lo);
+    let margin = room.saturating_sub(need) / 2;
+    let mut start = lo.saturating_sub(margin);
+    let mut end = start.saturating_add(room).min(len);
+    if end.saturating_sub(start) < room {
+        start = end.saturating_sub(room);
+    }
+    // A cut at the very start or end of the line is not a cut, and an end
+    // that is not cut gives its `...` room to the text.
+    if start <= 3 {
+        start = 0;
+        end = end.saturating_add(3).min(len);
+    }
+    if len.saturating_sub(end) <= 3 {
+        end = len;
+        start = start.saturating_sub(3);
+    }
+    let core: String = chars.get(start..end).unwrap_or_default().iter().collect();
+    let shown = if start > 0 {
+        format!("...{core}")
+    } else {
+        core
+    };
+    View {
+        shown,
+        suffix: if end < len { "..." } else { "" },
+        cut: start,
+    }
 }
 
 fn compact(l: &Label<'_>) -> String {
@@ -155,12 +266,79 @@ fn marker(src: &str, span: Span, text: &str, primary: bool) -> String {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::indexing_slicing)]
 mod tests {
     use super::*;
     use crate::diag::Code;
 
     fn one(text: &'static str) -> impl Fn(&str) -> Option<String> {
         move |_| Some(text.to_string())
+    }
+
+    #[test]
+    fn a_long_line_is_trimmed_to_a_window_around_the_span() {
+        let head = "a".repeat(200);
+        let text = format!("part {head} : Nope; {}", "b".repeat(200));
+        let col = 5 + 200 + 4;
+        let d = Diagnostic::at(
+            Code::UnresolvedName,
+            "t.sysml",
+            Span::range(1, col, 1, col + 4),
+            "no",
+        );
+        let r = render(&d, {
+            let text = text.clone();
+            move |_| Some(text.clone())
+        });
+        let lines: Vec<&str> = r.lines().collect();
+        let src = lines[2].strip_prefix("1 | ").unwrap();
+        assert!(src.starts_with("..."), "{src}");
+        assert!(src.ends_with("..."), "{src}");
+        assert_eq!(src.chars().count(), MAX_LINE, "{src}");
+        assert!(src.contains(" : Nope; "), "{src}");
+        // The carets sit under "Nope" in the shown text.
+        let marks = lines[3].strip_prefix("  | ").unwrap();
+        let at = marks.find('^').unwrap();
+        assert_eq!(&src[at..at + 4], "Nope", "{src}\n{marks}");
+        assert_eq!(marks.matches('^').count(), 4);
+    }
+
+    #[test]
+    fn a_span_at_the_start_of_a_long_line_cuts_the_end_only() {
+        let text = format!("part Nope {};", "x".repeat(300));
+        let d = Diagnostic::at(
+            Code::UnresolvedName,
+            "t.sysml",
+            Span::range(1, 6, 1, 10),
+            "no",
+        );
+        let r = render(&d, {
+            let text = text.clone();
+            move |_| Some(text.clone())
+        });
+        let lines: Vec<&str> = r.lines().collect();
+        let src = lines[2].strip_prefix("1 | ").unwrap();
+        assert!(src.starts_with("part Nope "), "{src}");
+        assert!(src.ends_with("..."), "{src}");
+        assert_eq!(src.chars().count(), MAX_LINE);
+        assert_eq!(lines[3], "  |      ^^^^ no");
+    }
+
+    #[test]
+    fn a_line_at_the_limit_is_shown_whole() {
+        let text = format!("part Nope {};", "x".repeat(MAX_LINE - 11));
+        assert_eq!(text.chars().count(), MAX_LINE);
+        let d = Diagnostic::at(
+            Code::UnresolvedName,
+            "t.sysml",
+            Span::range(1, 6, 1, 10),
+            "no",
+        );
+        let r = render(&d, {
+            let text = text.clone();
+            move |_| Some(text.clone())
+        });
+        assert!(r.contains(&format!("1 | {text}\n")), "{r}");
     }
 
     #[test]
