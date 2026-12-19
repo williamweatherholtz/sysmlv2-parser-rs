@@ -748,6 +748,122 @@ fn a_statement_outside_the_list_is_refused_by_kind() {
     assert!(faults[0].contains("verify is not an allowed statement"));
 }
 
+#[test]
+fn a_connect_is_governed_by_connections_and_not_by_the_statement_list() {
+    // `connections.untyped = true` is the one switch for a bare connect. The
+    // statement list does not have to name it.
+    let policy = policy_with(
+        "[connections]\nuntyped = false",
+        "[connections]\nuntyped = true",
+    )
+    .replace(
+        "[content]\ntyped = true",
+        "[content]\nstatements = [\"satisfy\", \"allocate\"]\ntyped = true",
+    );
+    let faults = run_with(
+        &policy,
+        &[
+            ("library/kinds.sysml", LIBRARY),
+            (
+                "model/m.sysml",
+                &model("part v : Vehicle; part e : Engine; connect v to e;"),
+            ),
+        ],
+    );
+    assert_eq!(faults, [] as [String; 0]);
+}
+
+#[test]
+fn a_require_constraint_is_the_requirement_form_and_not_a_usage_kind() {
+    // The usage list leaves out "constraint". A `require constraint` body is
+    // the form that `requirement_constraint` asks for, so it passes.
+    let policy = policy_with(
+        "[content]\ntyped = true",
+        "[content]\nusages = [\"part\", \"requirement\"]\ntyped = true",
+    );
+    let faults = run_with(
+        &policy,
+        &[
+            ("library/kinds.sysml", LIBRARY),
+            (
+                "model/m.sysml",
+                &model("requirement r : Need { require constraint { true } } part t : Vehicle; satisfy r by t;"),
+            ),
+        ],
+    );
+    let r016: Vec<&String> = faults.iter().filter(|f| f.contains("R016")).collect();
+    assert_eq!(r016, [] as [&String; 0], "{faults:?}");
+    let plain = run_with(
+        &policy,
+        &[
+            ("library/kinds.sysml", LIBRARY),
+            (
+                "model/m.sysml",
+                &model("requirement r : Need { require constraint { true } constraint c : Limit; } part t : Vehicle; satisfy r by t;"),
+            ),
+        ],
+    );
+    assert!(
+        plain
+            .iter()
+            .any(|f| f.contains("constraint is not an allowed usage kind")),
+        "{plain:?}"
+    );
+}
+
+#[test]
+fn every_rule_names_a_key_the_policy_file_accepts() {
+    use scanml::diag::Rule;
+    // A dotted key is set in its section and the policy must parse, since an
+    // unknown key is refused. A bare name is a section, or `metadata`.
+    let samples: &[(Rule, &str)] = &[
+        (Rule::Typed, "false"),
+        (Rule::TypedByLibrary, "false"),
+        (Rule::Owned, "true"),
+        (Rule::LibraryImports, "false"),
+        (Rule::RequirementsConstrained, "false"),
+        (Rule::LiteralsNeedUnits, "false"),
+        (Rule::Statements, "[]"),
+        (Rule::Usages, "[]"),
+        (Rule::AppendOnly, "[]"),
+    ];
+    for (rule, value) in samples {
+        let (section, key) = rule.key().split_once('.').unwrap_or(("", ""));
+        assert!(!section.is_empty(), "{}", rule.key());
+        let toml = if section == "dirs" {
+            format!("[dirs]\nlibrary = [\"library\"]\ncontent = [\"model\"]\n{key} = {value}\n")
+        } else {
+            format!(
+                "[dirs]\nlibrary = [\"library\"]\ncontent = [\"model\"]\n[{section}]\n{key} = {value}\n"
+            )
+        };
+        assert!(Policy::parse(&toml).is_ok(), "{}: {toml}", rule.key());
+    }
+    for rule in [
+        Rule::Homes,
+        Rule::RootNames,
+        Rule::Naming,
+        Rule::Coverage,
+        Rule::Connections,
+        Rule::Metadata,
+        Rule::Expressions,
+    ] {
+        assert!(
+            [
+                "dirs",
+                "naming",
+                "coverage",
+                "connections",
+                "metadata",
+                "expressions"
+            ]
+            .contains(&rule.key()),
+            "{}",
+            rule.key()
+        );
+    }
+}
+
 // ---------------------------------------------------------- append-only
 
 #[test]

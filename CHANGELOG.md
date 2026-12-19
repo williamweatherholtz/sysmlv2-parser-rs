@@ -4,6 +4,12 @@ Every notable change to scanml is recorded here. The form is [Keep a Changelog 1
 
 ## [Unreleased]
 
+- A bare `connect` is governed by `[connections] untyped` alone. Before, `untyped = true` still needed `connect` in `[content] statements`, two switches for one thing. Test `a_connect_is_governed_by_connections_and_not_by_the_statement_list`.
+- A `require constraint` or `assume constraint` in a requirement body is the form `requirement_constraint` asks for, not a usage kind, so a `usages` list without `constraint` passes it. A plain constraint usage is still a usage kind. Test `a_require_constraint_is_the_requirement_form_and_not_a_usage_kind`.
+- Every policy help names a key the policy file accepts. Five rules named keys that do not exist: `content.owned`, `content.library_imports`, `content.requirements_constrained`, `content.literals_need_units`, `dirs.root_names`. The approved-connection help said `def =` where the key is `type =`. Test `every_rule_names_a_key_the_policy_file_accepts`.
+- README documents `--no-stdlib`, `--no-redefinitions`, `--root` and `--policy`.
+- `scripts/matrix/policy.py` and `scripts/matrix/cli.py`: black-box matrices over the installed binary, every policy key on and off, every flag, exit code, `[report]` value, `--staged` with append-only, and every `explain` code.
+
 ## [0.3.0] - 2026-12-19
 
 - Release engineering. Every public enum and every public struct of the library is `#[non_exhaustive]`, so a new variant or field is not a breaking change. `Code::id` returns `&'static str`. `lexer::LexError` implements `Display` and `Error`. `gate::staged_sources`, `worktree_sources`, `sources_under`, `Policy::load`, `Policy::parse`, `stdlib::load` and `load_all` return `Box<Diagnostic>` with code `X001` or `X002`, where they returned a `String`. `with_stack` takes a closure that may borrow, on a scoped thread, and runs it on the calling thread when the operating system refuses the thread. `gate::Source` is `Debug` and `Clone`, `Resolver` is `Debug`. Both crates set `publish = false` and `rust-version = "1.94"`, `rust-toolchain.toml` pins 1.99.0, the license is `MIT AND EPL-2.0` for the embedded standard library. Every GitHub action is pinned to a commit, the release workflow attests build provenance, and the README installs by one checked command per platform.

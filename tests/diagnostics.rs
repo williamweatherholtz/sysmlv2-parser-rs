@@ -885,10 +885,10 @@ imports_from_library = true
         .collect();
     let want = [
         ("package NotLib in a library directory is not a library package", "policy dirs: write \"library package\", or move the file to a content directory"),
-        ("connection definition \"K::Link\" is not an approved connection", "policy connections: add a [[connection]] with def = \"K::Link\", or specialize an approved connection"),
+        ("connection definition \"K::Link\" is not an approved connection", "policy connections: add a [[connection]] with type = \"K::Link\", or specialize an approved connection"),
         ("metadata definition \"K::Tag\" is not allowed", "policy metadata: add K::Tag to library.metadata_exceptions, or set library.metadata = true"),
-        ("import \"O\" names no library package", "policy content.library_imports: import a library package or one of its members, or set content.imports_from_library = false"),
-        ("ref usage \"x\" is not allowed in content", "policy content.owned: drop \"ref\" so the usage is owned, or set content.references = true"),
+        ("import \"O\" names no library package", "policy content.imports_from_library: import a library package or one of its members, or set content.imports_from_library = false"),
+        ("ref usage \"x\" is not allowed in content", "policy content.references: drop \"ref\" so the usage is owned, or set content.references = true"),
         ("a metadata usage is not allowed in content", "policy metadata: add its definition to content.metadata_exceptions, or set content.metadata = true"),
         ("a metadata prefix is not allowed in content", "policy metadata: add its definition to content.metadata_exceptions, or set content.metadata = true"),
         ("an untyped connect is not allowed", "policy connections: write a connection usage typed by an approved connection definition, or set connections.untyped = true"),

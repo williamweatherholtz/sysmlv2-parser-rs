@@ -466,7 +466,7 @@ fn check_library_element(
                 el,
                 format!("{k} definition \"{path}\" is not an approved connection"),
                 &format!(
-                    "add a [[connection]] with def = \"{path}\", or specialize an approved connection"
+                    "add a [[connection]] with type = \"{path}\", or specialize an approved connection"
                 ),
             ));
         }
@@ -612,7 +612,9 @@ fn check_content_element(
                     ));
                 }
             }
-            if !c.usages.is_empty() && !c.usages.contains(k) {
+            let requirement_form =
+                k == "constraint" && el.prefixes.iter().any(|p| p == "require" || p == "assume");
+            if !c.usages.is_empty() && !c.usages.contains(k) && !requirement_form {
                 let shown = if k.is_empty() {
                     "an inferred usage"
                 } else {
@@ -643,14 +645,16 @@ fn check_content_element(
             }
         }
         Kind::Relationship(k) => {
-            if k == "connect" && !policy.connections.untyped {
-                faults.push(policy_fault(
-                    Rule::Connections,
-                    m,
-                    el,
-                    "an untyped connect is not allowed".into(),
-                    "write a connection usage typed by an approved connection definition, or set connections.untyped = true",
-                ));
+            if k == "connect" {
+                if !policy.connections.untyped {
+                    faults.push(policy_fault(
+                        Rule::Connections,
+                        m,
+                        el,
+                        "an untyped connect is not allowed".into(),
+                        "write a connection usage typed by an approved connection definition, or set connections.untyped = true",
+                    ));
+                }
             } else if !c.statements.is_empty() && k != "expression" && !c.statements.contains(k) {
                 faults.push(policy_fault(
                     Rule::Statements,

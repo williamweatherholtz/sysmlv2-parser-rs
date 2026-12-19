@@ -30,13 +30,13 @@ pub enum Rule {
     Typed,
     /// `[content] typed_by_library` and `types`.
     TypedByLibrary,
-    /// `[content] owned`.
+    /// `[content] references`.
     Owned,
-    /// `[content] library_imports`.
+    /// `[content] imports_from_library`.
     LibraryImports,
-    /// `[content] requirements_constrained`.
+    /// `[content] requirement_constraint`.
     RequirementsConstrained,
-    /// `[content] literals_need_units`.
+    /// `[expressions] literals_need_units`.
     LiteralsNeedUnits,
     /// `[naming]`.
     Naming,
@@ -57,18 +57,20 @@ pub enum Rule {
 }
 
 impl Rule {
-    /// The policy key the rule reads.
+    /// The policy key the rule reads: a `section.key` the policy file accepts,
+    /// or the section when the rule reads the whole of it. `metadata` names
+    /// `library.metadata` and `content.metadata`.
     #[must_use]
     pub fn key(self) -> &'static str {
         match self {
             Rule::Homes => "dirs",
-            Rule::RootNames => "dirs.root_names",
+            Rule::RootNames => "dirs",
             Rule::Typed => "content.typed",
             Rule::TypedByLibrary => "content.typed_by_library",
-            Rule::Owned => "content.owned",
-            Rule::LibraryImports => "content.library_imports",
-            Rule::RequirementsConstrained => "content.requirements_constrained",
-            Rule::LiteralsNeedUnits => "content.literals_need_units",
+            Rule::Owned => "content.references",
+            Rule::LibraryImports => "content.imports_from_library",
+            Rule::RequirementsConstrained => "content.requirement_constraint",
+            Rule::LiteralsNeedUnits => "expressions.literals_need_units",
             Rule::Naming => "naming",
             Rule::Coverage => "coverage",
             Rule::Connections => "connections",

@@ -74,6 +74,8 @@ exec scanml check --staged
 
 A fault prints with the source line it names and a label under the span, and `--short` prints the one-line form `path:line:col: [CODE] message`. Notes point at the root cause when it lies elsewhere. The exit code is 1 on a fault, 2 on a bad invocation. See [Diagnostics](#diagnostics).
 
+`resolve` takes two more flags. `--no-stdlib` skips the embedded standard library: a name under a standard root such as `ISQ::MassValue` then passes unchecked, every other name is checked as before. `--no-redefinitions` turns off the check of `:>>` and `:>` targets. `check` takes `--root <dir>` for a repository other than the current directory and `--policy <file>` for a policy other than `scanml.toml`.
+
 ## What `check` enforces
 
 Always:
@@ -332,7 +334,7 @@ m.sysml:1:40: [N003] unresolved name "Vehicel"
 m.sysml:1:78: [N006] "fuelTank::mass" reaches a nested feature with "::", only an enumeration value may be named that way
   help: m.sysml:1:78: use dot notation to reach the feature through the usage "fuelTank.mass"
 model/m.sysml:1:36: [R005] ref usage "x" is not allowed in content
-  help: policy content.owned: drop "ref" so the usage is owned, or set content.references = true
+  help: policy content.references: drop "ref" so the usage is owned, or set content.references = true
 ```
 
 Each help carries an applicability, after the rustc convention. It says how far a tool may trust the replacement.
@@ -434,7 +436,11 @@ cargo fmt --all --check
 cargo clippy --all-targets             # the deny set is in Cargo.toml [lints]
 cargo test --release
 cargo verus verify -p scanml-verified  # needs the Verus release on PATH and rust 1.100.1
+python -I scripts/matrix/policy.py     # black box: every policy key on refuses its probe, off passes it
+python -I scripts/matrix/cli.py        # black box: exit codes, flags, [report], --staged, append-only, explain
 ```
+
+The two matrix scripts run the installed `scanml` and print one PASS or FAIL line per case. Run them before a release.
 
 CI runs the lint, the tests on Linux and Windows, and the Verus proof.
 
