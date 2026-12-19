@@ -171,7 +171,7 @@ fn check(args: &[String]) -> ExitCode {
     }
     let root = root.unwrap_or_else(repo_root);
     let policy_path = policy_path.unwrap_or_else(|| root.join("scanml.toml"));
-    let policy = match gate::Policy::load(&policy_path) {
+    let policy = match load_policy(&root, &policy_path, staged) {
         Ok(p) => p,
         Err(e) => {
             eprintln!(
@@ -187,16 +187,7 @@ fn check(args: &[String]) -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let mut dirs: Vec<String> = policy
-        .dirs
-        .library
-        .iter()
-        .chain(policy.dirs.content.iter())
-        .cloned()
-        .collect();
-    dirs.sort();
-    dirs.dedup();
-    if dirs.is_empty() {
+    if policy.dirs.all().is_empty() {
         eprintln!(
             "{}",
             Diagnostic::file(
@@ -209,9 +200,9 @@ fn check(args: &[String]) -> ExitCode {
         return ExitCode::from(2);
     }
     let sources = if staged {
-        gate::staged_sources(&root, &dirs)
+        gate::staged_sources(&root, &policy)
     } else {
-        gate::worktree_sources(&root, &dirs)
+        gate::worktree_sources(&root, &policy)
     };
     let sources = match sources {
         Ok(s) => s,
@@ -241,16 +232,42 @@ fn check(args: &[String]) -> ExitCode {
             }
         }
     }
-    let faults = gate::run(&sources, &policy, &diffs);
+    let mut faults = sources.faults;
+    faults.extend(gate::run(&sources.files, &policy, &diffs));
+    if policy.report.stop == scanml::policy::Stop::First {
+        faults.truncate(1);
+    }
     if faults.is_empty() {
-        println!("ok: {} files", sources.len());
+        println!("ok: {} files", sources.files.len());
         ExitCode::SUCCESS
     } else {
-        report(&faults, short, &texts_of(&sources));
+        report(&faults, short, &texts_of(&sources.files));
         eprintln!("{}", summary(&faults));
         hint();
-        ExitCode::FAILURE
+        if faults.iter().any(|f| f.code == Code::Config) {
+            ExitCode::from(2)
+        } else {
+            ExitCode::FAILURE
+        }
     }
+}
+
+/// The policy of a run. Under `--staged` the text comes from the index,
+/// so the gate reads the policy the commit carries. The disk copy stands
+/// in when the index has no entry for it.
+fn load_policy(root: &Path, path: &Path, staged: bool) -> Result<gate::Policy, String> {
+    if staged {
+        if let Some(rel) = path
+            .strip_prefix(root)
+            .ok()
+            .map(|r| r.to_string_lossy().replace('\\', "/"))
+        {
+            if let Some(text) = gate::staged_text(root, &rel)? {
+                return gate::Policy::parse(&text).map_err(|e| format!("{rel} in the index: {e}"));
+            }
+        }
+    }
+    gate::Policy::load(path)
 }
 
 /// One line after the faults, which points at the long form of a code.
@@ -304,9 +321,12 @@ fn resolve(args: &[String]) -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    let read_faults = sources.faults;
+    let sources = sources.files;
+    report(&read_faults, short, &HashMap::new());
     let mut models = Vec::new();
     let mut code = ExitCode::SUCCESS;
-    let mut parse_faults = 0usize;
+    let mut parse_faults = read_faults.len();
     let texts = texts_of(&sources);
     for s in &sources {
         let (m, faults) = scanml::parse_file_all(&s.path, &s.text);

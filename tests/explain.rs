@@ -187,17 +187,10 @@ fn gate(tag: &str, policy: &str, text: &str) -> Vec<String> {
     dir.write("scanml.toml", policy);
     dir.write("model/m.sysml", text);
     let policy = Policy::load(&dir.path().join("scanml.toml")).expect("policy");
-    let mut dirs: Vec<String> = policy
-        .dirs
-        .library
-        .iter()
-        .chain(policy.dirs.content.iter())
-        .cloned()
-        .collect();
-    dirs.sort();
-    let sources = gate::worktree_sources(dir.path(), &dirs).expect("sources");
-    assert_eq!(sources.len(), 1, "{tag}: one source file");
-    ids(&gate::run(&sources, &policy, &[]))
+    let sources = gate::worktree_sources(dir.path(), &policy).expect("sources");
+    assert_eq!(sources.files.len(), 1, "{tag}: one source file");
+    assert!(sources.faults.is_empty(), "{tag}: every source reads");
+    ids(&gate::run(&sources.files, &policy, &[]))
 }
 
 /// As `scanml check --staged` reads a staged diff of an append-only file.

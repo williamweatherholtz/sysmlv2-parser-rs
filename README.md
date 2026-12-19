@@ -44,6 +44,8 @@ Always:
 - Every redefinition `:>>` and subsetting `:>` names a feature in scope or inherited, when `[names] redefinitions = true`. Off by default. See [`[names]`](#names).
 - Two root packages never share a name, and no root package takes the name of a standard library package.
 - The grammar as the pilot implementation reads it: an import carries `public` or `private`, a keyword is a name only when quoted, a SysML `succession` names its source after `first`, a metadata usage body holds redefinitions only. A KerML kind or relation word such as `type`, `feature` or `inverse` is a name in a SysML file.
+- The gate reads the files the commit carries. Under `--staged` the sources and the policy come from the git index: `git ls-files -s -z` lists every entry with its mode, NUL-separated, so a path git would quote, such as a non-ASCII name, is read as it is, and one `git cat-file --batch` returns every blob. A symbolic link entry, mode 120000, is not a source. Without `--staged`, inside a git repository, the sources are the tracked and the untracked files that `.gitignore` does not exclude, and a link is skipped. Outside one, every `.sysml` file under the directories counts, a junction or a directory link is skipped, and a directory is walked once. Proof: `a_staged_path_that_git_quotes_is_read`, `staged_sources_come_through_one_batch`, `the_staged_policy_comes_from_the_index`, `a_symbolic_link_is_not_a_source`, `an_ignored_file_in_the_working_tree_is_skipped`, `a_directory_loop_in_the_walk_is_skipped`.
+- Every source is UTF-8. A file that is not is one fault, `X001`, with the offset of the first byte outside UTF-8 as a note, or the UTF-16 encoding its byte order mark names. The other files still run. Proof: `a_file_that_is_not_utf8_is_one_fault_and_the_rest_run`.
 - Every feature named with `::` through a usage or a definition, in an expression or a flow end, is accessible. The crossed type is the context, a scope that encloses it, a base of one of those, or the type of an enclosing invocation: the pilot's `FeatureUtil.canAccess`. An enumeration value, a variant and a nested definition are named with `::` by design. The operand of `meta`, a metadata access `@X::f` and a `filter` name elements, not features, and are exempt. Fault `N006`.
 
 Under the policy file, see below.
@@ -63,6 +65,8 @@ The policy says what a repository allows of the SysML v2 standard. `scanml check
 | `library` | Directories whose files hold `library package` only. Definitions live here. |
 | `content` | Directories whose files hold plain `package` only, and no definition. Usages live here. |
 | `append_only` | Files whose staged diff may add lines only. The closing brace may move. |
+
+An entry is a path from the repository root. `./model/`, `model/` and `model\sub` are read as `model` and `model/sub`. An entry that names no directory in the working tree is a fault, `X002`, and the command exits 2. Under `--staged` an entry with no file in the index is a fault when the working tree does not hold the directory either. Proof: `a_dirs_entry_in_another_spelling_matches`, `a_dirs_entry_that_is_not_there_is_a_config_fault`.
 
 ### `[library]`
 
@@ -136,8 +140,9 @@ A redefinition under an element whose own typing or specialization failed is not
 | Key | Default | Meaning |
 |---|---|---|
 | `stop` | `never` | `never`: full triage. The parser recovers at the next member and every stage runs, so one run shows every fault. `first`: the gate stops at the first fault of any kind. |
+| `max_bytes` | `16777216` | The largest source the gate parses, in bytes. A longer file is one fault, `X002`, that names the file and the limit, and is not parsed. The command exits 2. |
 
-Proof: `the_gate_reports_syntax_name_and_policy_faults_in_one_run`, `stop_at_first_reports_one_fault`, `a_parse_fault_does_not_hide_a_policy_fault_in_another_file`.
+Proof: `the_gate_reports_syntax_name_and_policy_faults_in_one_run`, `stop_at_first_reports_one_fault`, `a_parse_fault_does_not_hide_a_policy_fault_in_another_file`, `a_source_over_max_bytes_is_a_config_fault`.
 
 ### `[naming]`
 

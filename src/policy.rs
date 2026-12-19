@@ -94,6 +94,49 @@ pub struct Dirs {
     pub append_only: Vec<String>,
 }
 
+impl Dirs {
+    /// The library and content directories together, sorted, each once.
+    #[must_use]
+    pub fn all(&self) -> Vec<String> {
+        let mut dirs: Vec<String> = self
+            .library
+            .iter()
+            .chain(self.content.iter())
+            .cloned()
+            .collect();
+        dirs.sort();
+        dirs.dedup();
+        dirs
+    }
+
+    /// Every entry in the form the gate compares: `/` separators, no
+    /// leading `./`, no trailing `/`. A policy may spell `./model/` or
+    /// `model\sub`. The paths git and the walker give are in this form.
+    fn normalize(&mut self) {
+        for list in [&mut self.library, &mut self.content, &mut self.append_only] {
+            for d in list.iter_mut() {
+                *d = normal_path(d);
+            }
+        }
+    }
+}
+
+/// `path` with `/` separators, without a leading `./` and without a
+/// trailing `/`.
+#[must_use]
+pub fn normal_path(path: &str) -> String {
+    let mut s = path.replace('\\', "/");
+    while let Some(rest) = s.strip_prefix("./") {
+        s = rest.to_string();
+    }
+    let trimmed = s.trim_end_matches('/');
+    if trimmed.is_empty() {
+        s
+    } else {
+        trimmed.to_string()
+    }
+}
+
 /// Rules over library directories.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -207,7 +250,7 @@ pub struct NameRules {
 }
 
 /// How faults are reported.
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ReportRules {
     /// `never`: full triage, the parser recovers at the next member and
@@ -215,6 +258,24 @@ pub struct ReportRules {
     /// stops at the first fault of any kind.
     #[serde(default)]
     pub stop: Stop,
+    /// The largest source the gate parses, in bytes. A longer file is one
+    /// fault that names the file and the limit, and is not parsed.
+    #[serde(default = "sixteen_mib")]
+    pub max_bytes: u64,
+}
+
+impl Default for ReportRules {
+    fn default() -> Self {
+        ReportRules {
+            stop: Stop::Never,
+            max_bytes: sixteen_mib(),
+        }
+    }
+}
+
+/// The default of `[report] max_bytes`.
+fn sixteen_mib() -> u64 {
+    16 * 1024 * 1024
 }
 
 /// When the gate stops.
@@ -283,9 +344,12 @@ impl Policy {
         Policy::parse(&text).map_err(|e| format!("{}: {e}", path.display()))
     }
 
-    /// Parse policy text.
+    /// Parse policy text. The directory entries come out normalized, see
+    /// [`normal_path`].
     pub fn parse(text: &str) -> Result<Policy, String> {
-        toml::from_str(text).map_err(|e| e.to_string())
+        let mut policy: Policy = toml::from_str(text).map_err(|e| e.to_string())?;
+        policy.dirs.normalize();
+        Ok(policy)
     }
 
     /// The approved connection whose definition is `def`, by qualified name.
