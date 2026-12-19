@@ -253,7 +253,7 @@ impl Diagnostic {
     /// A diagnostic at a place.
     #[must_use]
     pub fn at(code: Code, path: impl Into<String>, span: Span, message: impl Into<String>) -> Self {
-        let message = message.into();
+        let message = wording::clip_quoted(&message.into());
         debug_check(&message);
         Diagnostic {
             code,
@@ -268,7 +268,7 @@ impl Diagnostic {
     /// A diagnostic for a file as a whole, or for no file.
     #[must_use]
     pub fn file(code: Code, path: impl Into<String>, message: impl Into<String>) -> Self {
-        let message = message.into();
+        let message = wording::clip_quoted(&message.into());
         debug_check(&message);
         Diagnostic {
             code,
@@ -283,7 +283,7 @@ impl Diagnostic {
     /// Add a note at a place.
     #[must_use]
     pub fn note(mut self, path: impl Into<String>, span: Span, text: impl Into<String>) -> Self {
-        let text = text.into();
+        let text = wording::clip_quoted(&text.into());
         debug_check(&text);
         self.notes.push(Note {
             path: path.into(),
@@ -309,7 +309,7 @@ impl Diagnostic {
     /// Add a note without a place.
     #[must_use]
     pub fn note_text(mut self, text: impl Into<String>) -> Self {
-        let text = text.into();
+        let text = wording::clip_quoted(&text.into());
         debug_check(&text);
         self.notes.push(Note {
             path: String::new(),
@@ -325,7 +325,7 @@ impl Diagnostic {
         self.helps.push(Help {
             path: path.into(),
             span: Some(span),
-            text: text.into(),
+            text: wording::clip_quoted(&text.into()),
             replacement: None,
             applicability: Applicability::Unspecified,
         });
@@ -338,7 +338,7 @@ impl Diagnostic {
         self.helps.push(Help {
             path: String::new(),
             span: None,
-            text: text.into(),
+            text: wording::clip_quoted(&text.into()),
             replacement: None,
             applicability: Applicability::Unspecified,
         });
@@ -357,7 +357,7 @@ impl Diagnostic {
         self.helps.push(Help {
             path: self.path.clone(),
             span: Some(span),
-            text: text.into(),
+            text: wording::clip_quoted(&text.into()),
             replacement: Some(replacement.into()),
             applicability,
         });

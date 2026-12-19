@@ -9,7 +9,7 @@
     clippy::missing_panics_doc
 )]
 
-use scanml::ast::{Model, RefRole};
+use scanml::ast::{Kind, Model, RefRole};
 use scanml::parse_file;
 
 /// The parse error of one file, or an empty string when it parses.
@@ -471,4 +471,395 @@ fn accessibility_follows_the_pilots_can_access_rule() {
         assert_eq!(u.len(), 1, "{src}\n{u:?}");
         assert!(u[0].contains("reaches a nested feature"), "{u:?}");
     }
+}
+
+// ---- panel critique of 2026-12-18 against the pilot grammar at 5db2c01 ----
+
+/// The references of the first member of the first package, as role and text.
+fn refs_of_first(path: &str, src: &str) -> Vec<(RefRole, String)> {
+    let m = parse_file(path, src).expect("parses");
+    let el = m.roots[0].members.last().expect("a member");
+    el.refs
+        .iter()
+        .map(|r| (r.role.clone(), r.name.text()))
+        .collect()
+}
+
+#[test]
+fn a_crossing_is_a_reference_role() {
+    // Critic probes g01, g02, k03. SysML.xtext lines 419 to 425 `Crosses`:
+    // `'=>' | 'crosses'`. KerML.xtext line 619 `Crossings`.
+    let head = "package P { part def A { part b; } part a : A; ";
+    for tail in ["part x => a.b; }", "part x crosses a.b; }"] {
+        let refs = refs_of_first("c.sysml", &format!("{head}{tail}"));
+        assert_eq!(refs, vec![(RefRole::Crossing, "a.b".into())], "{tail}");
+    }
+    let refs = refs_of_first(
+        "c.kerml",
+        "package P { class A { feature b; } feature a : A; feature x => a.b; }",
+    );
+    assert_eq!(refs, vec![(RefRole::Crossing, "a.b".into())]);
+}
+
+#[test]
+fn a_kerml_invariant_takes_true_or_false() {
+    // Critic probe k01. KerML.xtext lines 980 to 983 `Invariant`:
+    // `'inv' ( 'true' | isNegated ?= 'false' )?`.
+    let src = "package P { class A { feature x; } feature a : A; inv false notZero { a.x == 0 } inv true isPos { a.x > 0 } inv plain { true } }";
+    let m = parse_file("i.kerml", src).expect("parses");
+    let names: Vec<_> = m.roots[0].members[2..]
+        .iter()
+        .map(|e| (e.name.clone().unwrap(), e.prefixes.clone()))
+        .collect();
+    assert_eq!(
+        names,
+        vec![
+            ("notZero".to_string(), vec!["false".to_string()]),
+            ("isPos".to_string(), vec!["true".to_string()]),
+            ("plain".to_string(), vec![]),
+        ]
+    );
+}
+
+#[test]
+fn prefix_metadata_stands_before_a_package() {
+    // Critic probes g04, g23. SysML.xtext lines 181 to 189: `Package` and
+    // `LibraryPackage` take `PrefixMetadataMember*` before the declaration,
+    // after `library` in a library package.
+    let m = parse_file("p.sysml", "package P { metadata def M; #M package Q; }").expect("parses");
+    let q = &m.roots[0].members[1];
+    assert_eq!(q.kind, Kind::Package);
+    assert_eq!(q.name.as_deref(), Some("Q"));
+    assert_eq!(q.prefixes, vec!["#M".to_string()]);
+    assert_eq!(q.refs[0].name.text(), "M");
+    let m = parse_file(
+        "l.sysml",
+        "package P { metadata def M; }\nlibrary #P::M package L;\nstandard library #P::M package S;",
+    )
+    .expect("parses");
+    assert_eq!(m.roots[1].kind, Kind::LibraryPackage);
+    assert_eq!(m.roots[1].name.as_deref(), Some("L"));
+    assert_eq!(m.roots[1].prefixes, vec!["#P::M".to_string()]);
+    assert_eq!(m.roots[2].name.as_deref(), Some("S"));
+}
+
+#[test]
+fn an_alias_may_have_no_name() {
+    // Critic probe g03. SysML.xtext lines 232 to 237 `AliasMember`:
+    // `'alias' ( '<' memberShortName = Name '>' )? ( memberName = Name )? 'for'`.
+    let m = parse_file(
+        "a.sysml",
+        "package P { part def A; alias for A; alias <b> for A; }",
+    )
+    .expect("parses");
+    let a = &m.roots[0].members[1];
+    assert_eq!(a.kind, Kind::Alias);
+    assert_eq!(a.name, None);
+    assert_eq!(a.refs[0].name.text(), "A");
+    assert_eq!(m.roots[0].members[2].name.as_deref(), Some("b"));
+}
+
+#[test]
+fn a_dependency_takes_a_name_before_from() {
+    // Critic probes g05, g27. SysML.xtext lines 53 to 59 `Dependency`:
+    // `'dependency' ( Identification? 'from' )? client+ 'to' supplier+`.
+    let src = "package P { part a; part b; dependency d from a to b; dependency <e> from a to b; dependency from a to b; dependency a to b; }";
+    let m = parse_file("d.sysml", src).expect("parses");
+    let deps: Vec<(Option<String>, Vec<String>)> = m.roots[0].members[2..]
+        .iter()
+        .map(|e| {
+            (
+                e.name.clone(),
+                e.refs.iter().map(|r| r.name.text()).collect(),
+            )
+        })
+        .collect();
+    let ab = vec!["a".to_string(), "b".to_string()];
+    assert_eq!(
+        deps,
+        vec![
+            (Some("d".into()), ab.clone()),
+            (Some("e".into()), ab.clone()),
+            (None, ab.clone()),
+            (None, ab),
+        ]
+    );
+    // The name resolves, as any member name does.
+    assert_eq!(
+        unresolved(&[(
+            "d.sysml",
+            "package P { part a; part b; dependency d from a to b; comment about d /* d */ alias dd for d; }"
+        )]),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn a_tail_word_belongs_to_the_kind_whose_rule_has_it() {
+    // Critic probes g26, g12. SysML.xtext: `ConnectionUsage` 1062 takes
+    // `connect`, `InterfaceUsage` 1153 `connect` or a bare end, `AllocationUsage`
+    // 1214 `allocate`, `BindingConnectorAsUsage` 1018 `bind`, `FlowDeclaration`
+    // 1283 and `MessageDeclaration` 1249 `of`, `from`, `to`, `SuccessionAsUsage`
+    // 1031 `first`, `TransitionUsage` 1854 `first`, `accept`, `if`, `do`, `then`,
+    // `ActionNode` 1427 the shorthands, `StateUsageBody` 1832 `parallel`,
+    // `SatisfyRequirementUsage` 2117 `by`, `MetadataUsage` 140 `about`.
+    // A part usage, `PartUsage` 760, has none of them.
+    let head = "package P { part def A; part y : A; part z : A; attribute b; ";
+    let refused = [
+        "part x1 : A then y;",
+        "part x2 : A first y;",
+        "attribute x3 : A via y;",
+        "part x4 : A from y to z;",
+        "part x5 : A = 1 = 2;",
+        "part x6 : A to y;",
+        "part x7 : A by y;",
+        "part x8 : A parallel { }",
+    ];
+    for line in refused {
+        let e = parse_error("t.sysml", &format!("{head}{line} }}"));
+        assert!(
+            e.starts_with("expected \";\" or \"{\"") || e.starts_with("a definition"),
+            "{line}: {e}"
+        );
+    }
+    let accepted = [
+        "connection c connect y to z;",
+        "interface i connect y to z;",
+        "interface y.p to z.q;",
+        "allocation l allocate y to z;",
+        "binding k bind y = z;",
+        "flow f of A from y to z;",
+        "flow y to z;",
+        "message m of A from y to z;",
+        "succession s first y then z;",
+        "transition t first y then z;",
+        "transition first y accept b if b do action q then z;",
+        "action a send b via y;",
+        "action w while b { }",
+        "state s parallel { }",
+        "requirement def R; satisfy requirement r : R by y;",
+        "metadata def M; metadata n : M about y;",
+    ];
+    for line in accepted {
+        assert_eq!(
+            parse_error("ok.sysml", &format!("{head}{line} }}")),
+            "",
+            "{line}"
+        );
+    }
+    // KerML.xtext 836 `BinaryConnectorDeclaration` and 842 `NaryConnectorDeclaration`.
+    assert_eq!(
+        parse_error(
+            "k.kerml",
+            "package P { class A; feature y : A; feature z : A; connector c from y to z; connector d (y, z); succession y then z; }"
+        ),
+        ""
+    );
+}
+
+#[test]
+fn a_definition_takes_specialization_only() {
+    // Critic probe g25, g08. SysML.xtext lines 506 to 508 `DefinitionDeclaration`:
+    // `Identification? SubclassificationPart?`. No typing, multiplicity,
+    // redefinition, subsetting or value.
+    let head = "package P { part def B; ";
+    for line in [
+        "part def A : B;",
+        "part def C [2];",
+        "part def C redefines B;",
+        "part def C :>> B;",
+        "part def C subsets B;",
+        "part def C = 1;",
+        "attribute def C defined by B;",
+    ] {
+        let e = parse_error("d.sysml", &format!("{head}{line} }}"));
+        assert!(
+            e.starts_with("a definition takes \":>\" or \"specializes\" only, found"),
+            "{line}: {e}"
+        );
+    }
+    for line in [
+        "part def A :> B;",
+        "part def A specializes B;",
+        "abstract part def A :> B, B { }",
+        "metadata def M :> B;",
+        "enum def E :> B { }",
+    ] {
+        assert_eq!(
+            parse_error("ok.sysml", &format!("{head}{line} }}")),
+            "",
+            "{line}"
+        );
+    }
+    // KerML.xtext line 467 `ClassifierDeclaration` takes a multiplicity.
+    assert_eq!(
+        parse_error(
+            "k.kerml",
+            "package P { class B; class A [2] :> B; datatype D specializes B; metaclass M [1]; }"
+        ),
+        ""
+    );
+}
+
+#[test]
+fn typed_by_and_usage_specializes_are_kerml_only() {
+    // Critic probes g07, g08. SysML.xtext lines 395 to 397 `DefinedByKeyword`:
+    // `':' | 'defined' 'by'`. Lines 407 to 409 `SubsetsKeyword`: `':>' | 'subsets'`.
+    // KerML.xtext has `typed by` and `specializes` on a feature.
+    let head = "package P { part def A; part a : A; ";
+    let e = parse_error("s.sysml", &format!("{head}part b typed by A; }}"));
+    assert!(e.starts_with("\"typed by\" is a KerML relation"), "{e}");
+    let e = parse_error("s.sysml", &format!("{head}part b specializes a; }}"));
+    assert!(e.starts_with("\"specializes\" is a KerML relation"), "{e}");
+    assert_eq!(
+        parse_error(
+            "ok.sysml",
+            &format!("{head}part b defined by A subsets a; part c : A :> a; }}")
+        ),
+        ""
+    );
+    assert_eq!(
+        parse_error(
+            "k.kerml",
+            "package P { class A; feature a : A; feature b typed by A; feature c specializes a; }"
+        ),
+        ""
+    );
+}
+
+#[test]
+fn a_package_takes_no_prefix_word() {
+    // Critic probe g06. SysML.xtext line 181 `Package`: prefix metadata,
+    // then `PackageDeclaration`. No `abstract`.
+    let e = parse_error("p.sysml", "abstract package P;");
+    assert_eq!(e, "\"abstract\" does not apply to a package");
+    assert_eq!(parse_error("ok.sysml", "package P;"), "");
+}
+
+#[test]
+fn a_multiplicity_comes_before_ordered_and_nonunique() {
+    // Critic probe g11. SysML.xtext lines 370 to 376 `MultiplicityPart`:
+    // `OwnedMultiplicity | OwnedMultiplicity? ( 'ordered' Nonunique? | Nonunique 'ordered'? )`.
+    let head = "package P { part def A; ";
+    let e = parse_error("m.sysml", &format!("{head}part x : A ordered [2]; }}"));
+    assert_eq!(
+        e,
+        "a multiplicity comes before \"ordered\" and \"nonunique\""
+    );
+    let e = parse_error(
+        "m.sysml",
+        &format!("{head}part x : A nonunique ordered [2]; }}"),
+    );
+    assert_eq!(
+        e,
+        "a multiplicity comes before \"ordered\" and \"nonunique\""
+    );
+    for line in [
+        "part x : A [2] ordered;",
+        "part x : A [2] ordered nonunique;",
+        "part x : A [2] nonunique ordered;",
+        "part x : A ordered nonunique;",
+        "part x [2] ordered : A;",
+    ] {
+        assert_eq!(
+            parse_error("ok.sysml", &format!("{head}{line} }}")),
+            "",
+            "{line}"
+        );
+    }
+}
+
+#[test]
+fn one_classification_operator_and_one_range_per_expression_level() {
+    // Critic probe g10. KerMLExpressions.xtext lines 167 to 182
+    // `ClassificationExpression`: a relational expression, then at most one
+    // test or cast, and it is the operand of `EqualityExpression`. Lines
+    // 245 to 248 `RangeExpression`: `AdditiveExpression ( '..' AdditiveExpression )?`.
+    let head = "package P { part def A; part def B; part a : A; ";
+    for line in [
+        "attribute x = a istype A istype B;",
+        "attribute x = a istype A hastype B;",
+        "attribute x = a as A < 1;",
+        "attribute y = 1..2..3;",
+    ] {
+        let r = parse_file("c.sysml", &format!("{head}{line} }}"));
+        let e = r.expect_err(line);
+        assert_eq!(
+            e.code,
+            scanml::Code::ExpressionSyntax,
+            "{line}: {}",
+            e.message
+        );
+    }
+    for line in [
+        "attribute x = (a istype A) istype B;",
+        "attribute x = a istype A == true;",
+        "attribute x = a istype A and a hastype B;",
+        "attribute y = (1..2)..3;",
+        "attribute y = 1..2 + 3;",
+    ] {
+        assert_eq!(
+            parse_error("ok.sysml", &format!("{head}{line} }}")),
+            "",
+            "{line}"
+        );
+    }
+}
+
+#[test]
+fn a_name_holds_ascii_letters_only() {
+    // Critic probe g09. KerMLExpressions.xtext lines 559 to 560 `ID`:
+    // `('a'..'z' | 'A'..'Z' | '_') ('a'..'z' | 'A'..'Z' | '_' | '0'..'9')*`.
+    // The release corpus and the sixteen community repositories hold no
+    // letter outside ASCII in a name, only in comments and strings.
+    for src in ["package P { part défi; }", "package P { part éa; }"] {
+        let e = parse_file("u.sysml", src).unwrap_err();
+        assert_eq!(e.code, scanml::Code::UnexpectedChar, "{src}");
+        assert!(
+            e.message.ends_with(
+                "is not an ASCII letter, a name holds only ASCII letters, digits and \"_\""
+            ),
+            "{}",
+            e.message
+        );
+    }
+    assert_eq!(
+        parse_error(
+            "ok.sysml",
+            "package P { part 'défi'; doc /* défi */ attribute s = \"défi\"; }"
+        ),
+        ""
+    );
+}
+
+#[test]
+fn until_follows_a_loop_body() {
+    // Critic probe g14. SysML.xtext lines 1615 to 1621 `WhileLoopNode`:
+    // `( 'while' expr | 'loop' ) ActionBody ( 'until' expr ';' )?`.
+    let head = "package P { action def W { attribute c; ";
+    for line in [
+        "while c { } until c;",
+        "loop { } until c;",
+        "loop action a { } until c;",
+        "action w loop { } until c;",
+        "while c { }",
+        "loop { }",
+    ] {
+        assert_eq!(
+            parse_error("ok.sysml", &format!("{head}{line} }} }}")),
+            "",
+            "{line}"
+        );
+    }
+    let e = parse_file("u.sysml", &format!("{head}until c; }} }}")).unwrap_err();
+    assert_eq!(e.code, scanml::Code::UnexpectedToken);
+    assert_eq!(e.message, "\"until\" stands without a loop body before it");
+    // The condition is a member of the loop, not a member after it.
+    let m = parse_file("l.sysml", &format!("{head}loop {{ }} until c; }} }}")).expect("parses");
+    let w = &m.roots[0].members[0];
+    assert_eq!(w.members.len(), 2, "{:?}", w.members);
+    let lp = &w.members[1];
+    assert_eq!(lp.kind, Kind::Relationship("loop".into()));
+    assert_eq!(lp.members.len(), 1, "{:?}", lp.members);
+    assert!(lp.members[0].value.is_some());
 }

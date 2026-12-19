@@ -244,3 +244,38 @@ fn nesting_far_past_the_bound_is_a_fault_not_a_crash() {
         }
     });
 }
+
+/// `depth` brackets nested in one multiplicity.
+fn nested_brackets(depth: usize) -> String {
+    format!(
+        "package P {{ part p {}1{}; }}",
+        "[".repeat(depth),
+        "]".repeat(depth)
+    )
+}
+
+/// `depth` parentheses nested in the tail of a statement.
+fn nested_tail_parens(depth: usize) -> String {
+    format!(
+        "package P {{ succession s first a then b {}{}; }}",
+        "(".repeat(depth),
+        ")".repeat(depth)
+    )
+}
+
+#[test]
+fn skipped_groups_count_toward_the_bound() {
+    // The package and the part are two levels, each bracket one more. A
+    // skipped group is walked, not parsed, and its levels still count.
+    let at = nested_brackets(scanml::MAX_DEPTH - 2);
+    assert!(scanml::parse_file("at.sysml", &at).is_ok());
+    let past = nested_brackets(scanml::MAX_DEPTH - 1);
+    let e = scanml::parse_file("past.sysml", &past).unwrap_err();
+    assert_eq!(e.code, scanml::Code::TooDeep);
+    let e = scanml::parse_file("far.sysml", &nested_brackets(100_000)).unwrap_err();
+    assert_eq!(e.code, scanml::Code::TooDeep);
+    // The same for a group inside a statement tail.
+    let e = scanml::parse_file("tail.sysml", &nested_tail_parens(100_000)).unwrap_err();
+    assert_eq!(e.code, scanml::Code::TooDeep);
+    assert!(scanml::parse_file("tail.sysml", &nested_tail_parens(10)).is_ok());
+}

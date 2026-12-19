@@ -271,8 +271,14 @@ fn classification_on_the_self_reference() {
 }
 
 #[test]
-fn classification_chains_left() {
-    assert_eq!(parse("a as T istype U"), "(istype (as a T) U)");
+fn classification_takes_one_operator() {
+    // KerMLExpressions.xtext line 167 `ClassificationExpression`: one test
+    // or cast on a relational expression, no chain.
+    assert_eq!(
+        error("a as T istype U"),
+        "1:34: \"istype\" follows a classification test, which allows only \"==\" or a looser operator after it"
+    );
+    assert_eq!(parse("(a as T) istype U"), "(istype (as a T) U)");
 }
 
 #[test]
@@ -354,7 +360,12 @@ fn nested_invocations() {
 
 #[test]
 fn a_parenthesized_expression_is_not_invoked() {
-    assert_eq!(parse("(a)(b)"), "a");
+    // The group after `(a)` is no argument list, and no tail of an
+    // attribute takes it: the value ends at `)`.
+    assert_eq!(
+        error("(a)(b)"),
+        "1:30: expected \";\" or \"{\" after \")\", found \"(\""
+    );
 }
 
 // ---- collection operations
@@ -558,7 +569,7 @@ fn values_in_every_position() {
         action act {
             action s1;
             action s2;
-            succession s1 if a > 0 then s2;
+            succession first s1 if a > 0 then s2;
             for i in (1, 2, 3) { }
             while a < 10 { }
             assign a := a + 1;

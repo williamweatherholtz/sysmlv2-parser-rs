@@ -1475,7 +1475,9 @@ pub fn check_names_with(
                 // When the owner is poisoned, its typing or a base failed,
                 // every redefinition under it fails with it: that is the
                 // earlier fault, so it is not reported again.
-                RefRole::Redefinition | RefRole::Subsetting if redefinitions => {
+                RefRole::Redefinition | RefRole::Subsetting | RefRole::Crossing
+                    if redefinitions =>
+                {
                     scope.is_some_and(|sc| ix.poisoned(sc))
                         || ix.redefinition_resolves(scope, own, el.name.is_none(), &r.name)
                 }

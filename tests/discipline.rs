@@ -536,7 +536,9 @@ fn any_form_accepts_every_name() {
 
 #[test]
 fn a_non_ascii_letter_counts_by_its_case() {
-    passes("part über : Vehicle; package Über { }");
+    // A name with a letter outside ASCII is written quoted, KerMLExpressions.xtext
+    // line 559 `ID`. The case rule reads the letter all the same.
+    passes("part 'über' : Vehicle; package 'Über' { }");
 }
 
 #[test]
