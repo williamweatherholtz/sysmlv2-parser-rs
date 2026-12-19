@@ -4,6 +4,8 @@ Every notable change to scanml is recorded here. The form is [Keep a Changelog 1
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-19
+
 - Release engineering. Every public enum and every public struct of the library is `#[non_exhaustive]`, so a new variant or field is not a breaking change. `Code::id` returns `&'static str`. `lexer::LexError` implements `Display` and `Error`. `gate::staged_sources`, `worktree_sources`, `sources_under`, `Policy::load`, `Policy::parse`, `stdlib::load` and `load_all` return `Box<Diagnostic>` with code `X001` or `X002`, where they returned a `String`. `with_stack` takes a closure that may borrow, on a scoped thread, and runs it on the calling thread when the operating system refuses the thread. `gate::Source` is `Debug` and `Clone`, `Resolver` is `Debug`. Both crates set `publish = false` and `rust-version = "1.94"`, `rust-toolchain.toml` pins 1.99.0, the license is `MIT AND EPL-2.0` for the embedded standard library. Every GitHub action is pinned to a commit, the release workflow attests build provenance, and the README installs by one checked command per platform.
 
 - Staged sources come from `git ls-files -s -z`, NUL-separated with the mode of each entry. A path git quotes under `core.quotepath`, such as `model/Modèle.sysml`, was skipped in silence and `check --staged` printed `ok` where the working tree run reported faults. Test `a_staged_path_that_git_quotes_is_read`.
@@ -113,6 +115,7 @@ First release.
 - Feature paths such as `car.engine.port` resolve through types and inheritance. Every end of a connection, interface, allocation, binding, flow or succession must resolve.
 - `scanml parse`, `scanml check [--staged]`, `scanml version`.
 
-[Unreleased]: https://github.com/williamweatherholtz/sysmlv2-parser-rs/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/williamweatherholtz/sysmlv2-parser-rs/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/williamweatherholtz/sysmlv2-parser-rs/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/williamweatherholtz/sysmlv2-parser-rs/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/williamweatherholtz/sysmlv2-parser-rs/releases/tag/v0.1.0
