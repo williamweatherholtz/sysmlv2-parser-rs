@@ -4,12 +4,64 @@
 //! checks ask: the type of a feature, and whether a definition specializes
 //! another.
 
-use crate::ast::{Element, Kind, Model, QName, RefRole};
+use crate::ast::{Element, Kind, Model, QName, RefRole, Span};
 use crate::diag::{Applicability, Code, Diagnostic};
 use crate::expr::{Arg, ArrowArg, Body, Expr};
 use crate::stdlib;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+
+/// The visibility word of a member. A member with no word is public.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Visibility {
+    Public,
+    Private,
+    Protected,
+}
+
+impl Visibility {
+    fn of(word: Option<&str>) -> Self {
+        match word {
+            Some("private") => Visibility::Private,
+            Some("protected") => Visibility::Protected,
+            _ => Visibility::Public,
+        }
+    }
+
+    /// The word as written, for a note.
+    const fn word(self) -> &'static str {
+        match self {
+            Visibility::Public => "public",
+            Visibility::Private => "private",
+            Visibility::Protected => "protected",
+        }
+    }
+}
+
+/// How a lookup reaches a scope. KerML 7.2.5.2: a private member is
+/// visible inside its namespace only, a protected one inside it and to
+/// what inherits from it, a public one everywhere. `import all` reads the
+/// target as from inside.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+enum Access {
+    /// From the scope itself or a scope it owns: every member.
+    Inside,
+    /// Through inheritance or a feature chain: public and protected.
+    Inherit,
+    /// By qualified name or import from outside: public only.
+    Outside,
+}
+
+/// What a scope inherits, KerML 8.2.3.5.3: the public and protected
+/// members of its bases at every depth, the first base first, and the
+/// bases that hold imports, in the same order. One table per scope, built
+/// once, shared with the base when the scope adds nothing to it.
+#[derive(Default, Debug)]
+struct Inherited {
+    names: HashMap<String, usize>,
+    importers: Vec<usize>,
+}
 
 /// A reference that names nothing: a `Diagnostic` with a name code. The
 /// root cause comes first: an import that names nothing, or a namespace no
@@ -96,15 +148,26 @@ struct Scope {
     poisoned: bool,
     /// Names a skipped token run under this scope may have declared.
     lost: HashSet<String>,
+    /// The visibility word of the element.
+    visibility: Visibility,
+    /// The index of the model the element sits in.
+    file: usize,
+    /// Where the element is declared: its name, else its header.
+    span: Span,
 }
 
-/// The symbol table of a set of models.
+/// The scopes an import target names, by importing scope and target.
+type TargetsMemo = HashMap<(usize, Vec<String>), Vec<usize>>;
+
+/// The symbol table of a set of models. It borrows the models: a scope id
+/// is valid as long as they are.
 ///
 /// A `Resolver` is for one thread. Its memo tables are `RefCell`s, so it
 /// is not `Sync`. Build one per thread, or run the lookups on the thread
 /// that built it.
 #[derive(Debug)]
-pub struct Resolver {
+pub struct Resolver<'m> {
+    models: &'m [Model],
     scopes: Vec<Scope>,
     by_path: HashMap<Vec<String>, usize>,
     roots: HashMap<String, Vec<usize>>,
@@ -112,26 +175,39 @@ pub struct Resolver {
     ids: HashMap<usize, usize>,
     /// The scope of each file: it holds the file's root imports.
     file_scopes: HashSet<usize>,
-    /// Memo of member lookups: (scope, name, public only) to the hit.
-    memo: RefCell<HashMap<(usize, String, bool), Option<usize>>>,
+    /// Memo of member lookups: (scope, name, access) to the hit.
+    memo: RefCell<HashMap<(usize, String, Access), Option<usize>>>,
     /// Memo of lookups whose result met a cycle cut. Valid only inside the
     /// outermost lookup that is running, and cleared when it returns.
-    scratch: RefCell<HashMap<(usize, String, bool), Option<usize>>>,
-    /// Lookups in progress, to cut an import cycle.
-    active: RefCell<HashSet<(usize, String, bool)>>,
-    /// Memo of base scopes, and the base lookups in progress.
+    scratch: RefCell<HashMap<(usize, String, Access), Option<usize>>>,
+    /// Lookups in progress, each with the depth of its frame, to cut a cycle.
+    active: RefCell<HashMap<(usize, String, Access), usize>>,
+    /// Memo of base scopes, the short results, and the frames in progress.
     bases_memo: RefCell<HashMap<usize, Vec<usize>>>,
-    bases_active: RefCell<HashSet<usize>>,
-    /// How many times a cycle was cut. A result computed while a cut
-    /// happened is not memoized.
-    cuts: Cell<u64>,
+    bases_scratch: RefCell<HashMap<usize, Vec<usize>>>,
+    bases_active: RefCell<HashMap<usize, usize>>,
+    /// Memo of the inherited table of a scope, the short tables, and the
+    /// frames in progress.
+    inherited_memo: RefCell<HashMap<usize, Rc<Inherited>>>,
+    inherited_scratch: RefCell<HashMap<usize, Rc<Inherited>>>,
+    inherited_active: RefCell<HashMap<usize, usize>>,
+    /// Memo of the scopes an import target names, by scope and target.
+    targets_memo: RefCell<TargetsMemo>,
+    /// The count of memoized frames open, and the depth of the shallowest
+    /// open frame a cut under the current one reached. A frame whose low
+    /// mark is not below it is the root of its cycle: its result is
+    /// complete and memoized. The frames inside the cycle keep theirs in
+    /// the scratch maps, which clear when the outermost frame closes.
+    depth: Cell<usize>,
+    low: Cell<usize>,
 }
 
-impl Resolver {
+impl<'m> Resolver<'m> {
     /// Build the symbol table of every named element.
     #[must_use]
-    pub fn build(models: &[Model]) -> Resolver {
+    pub fn build(models: &'m [Model]) -> Resolver<'m> {
         let mut ix = Resolver {
+            models,
             scopes: Vec::new(),
             by_path: HashMap::new(),
             roots: HashMap::new(),
@@ -139,12 +215,18 @@ impl Resolver {
             file_scopes: HashSet::new(),
             memo: RefCell::new(HashMap::new()),
             scratch: RefCell::new(HashMap::new()),
-            active: RefCell::new(HashSet::new()),
+            active: RefCell::new(HashMap::new()),
             bases_memo: RefCell::new(HashMap::new()),
-            bases_active: RefCell::new(HashSet::new()),
-            cuts: Cell::new(0),
+            bases_scratch: RefCell::new(HashMap::new()),
+            bases_active: RefCell::new(HashMap::new()),
+            inherited_memo: RefCell::new(HashMap::new()),
+            inherited_scratch: RefCell::new(HashMap::new()),
+            inherited_active: RefCell::new(HashMap::new()),
+            targets_memo: RefCell::new(HashMap::new()),
+            depth: Cell::new(0),
+            low: Cell::new(usize::MAX),
         };
-        for m in models {
+        for (index, m) in models.iter().enumerate() {
             let file = ix.scopes.len();
             ix.scopes.push(Scope {
                 path: Vec::new(),
@@ -161,6 +243,9 @@ impl Resolver {
                 is_variant: false,
                 poisoned: false,
                 lost: HashSet::new(),
+                visibility: Visibility::Public,
+                file: index,
+                span: Span::point(1, 1),
             });
             ix.file_scopes.insert(file);
             for r in &m.roots {
@@ -220,14 +305,18 @@ impl Resolver {
                 is_variant: false,
                 poisoned: self.scopes.get(owner).is_some_and(|s| s.poisoned),
                 lost: HashSet::new(),
+                visibility: Visibility::Public,
+                file: self.scopes.get(owner).map_or(0, |s| s.file),
+                span: self.scopes.get(owner).map_or(Span::point(1, 1), |s| s.span),
             });
             if let Some(s) = self.scopes.get_mut(owner) {
                 s.members.insert(name, sid);
             }
         }
         self.memo.borrow_mut().clear();
-        self.scratch.borrow_mut().clear();
         self.bases_memo.borrow_mut().clear();
+        self.inherited_memo.borrow_mut().clear();
+        self.targets_memo.borrow_mut().clear();
     }
 
     /// The end names of a connector in declaration order: its own ends,
@@ -502,6 +591,11 @@ impl Resolver {
                     .and_then(|p| self.scopes.get(p))
                     .is_some_and(|ps| ps.poisoned),
             lost: HashSet::new(),
+            visibility: Visibility::of(el.visibility.as_deref()),
+            file: parent
+                .and_then(|p| self.scopes.get(p))
+                .map_or(0, |ps| ps.file),
+            span: el.name_span.unwrap_or(el.span),
         });
         self.ids.insert(std::ptr::from_ref(el) as usize, id);
         if let Some(name) = name {
@@ -569,7 +663,7 @@ impl Resolver {
         let first = name.parts.first()?;
         match from {
             Some(s) => self.lookup_from(s, &name.parts, 0),
-            None => self.under_root(first, name.parts.get(1..).unwrap_or(&[])),
+            None => self.under_root(None, first, name.parts.get(1..).unwrap_or(&[])),
         }
     }
 
@@ -582,7 +676,7 @@ impl Resolver {
         let mut seen = HashSet::new();
         let mut s = from;
         while let Some(id) = s {
-            self.visible_members(id, &mut out, &mut seen, 0);
+            self.visible_members(id, &mut out, &mut seen);
             s = self.parent_of(id);
         }
         for r in self.roots.keys() {
@@ -599,20 +693,11 @@ impl Resolver {
     pub fn member_names(&self, id: usize) -> Vec<String> {
         let mut out = Vec::new();
         let mut seen = HashSet::new();
-        self.visible_members(id, &mut out, &mut seen, 0);
+        self.visible_members(id, &mut out, &mut seen);
         out
     }
 
-    fn visible_members(
-        &self,
-        id: usize,
-        out: &mut Vec<String>,
-        seen: &mut HashSet<String>,
-        depth: usize,
-    ) {
-        if depth > 8 {
-            return;
-        }
+    fn visible_members(&self, id: usize, out: &mut Vec<String>, seen: &mut HashSet<String>) {
         let Some(scope) = self.scopes.get(id) else {
             return;
         };
@@ -624,6 +709,25 @@ impl Resolver {
         for n in scope.members.keys() {
             add(n, out);
         }
+        let inherited = self.inherited(id);
+        for n in inherited.names.keys() {
+            add(n, out);
+        }
+        for &s in std::iter::once(&id).chain(inherited.importers.iter()) {
+            self.imported_names(s, out, seen);
+        }
+    }
+
+    /// The names the imports of a scope may bring. For the near-name help.
+    fn imported_names(&self, id: usize, out: &mut Vec<String>, seen: &mut HashSet<String>) {
+        let Some(scope) = self.scopes.get(id) else {
+            return;
+        };
+        let mut add = |n: &String, out: &mut Vec<String>| {
+            if seen.insert(n.clone()) {
+                out.push(n.clone());
+            }
+        };
         for imp in &scope.imports {
             if let Some(alias) = imp.scope.strip_prefix("alias:") {
                 add(&alias.to_string(), out);
@@ -647,18 +751,42 @@ impl Resolver {
                 _ => {}
             }
         }
-        for b in self.base_scopes(id) {
-            self.visible_members(b, out, seen, depth.saturating_add(1));
-        }
     }
 
     /// Descend from a root package of that name. Two files may each declare
-    /// a root of the same name: the first that holds the path wins.
-    fn under_root(&self, first: &str, rest: &[String]) -> Option<usize> {
+    /// a root of the same name: the first that holds the path wins. `origin`
+    /// is the scope the name is written in, for the visibility of each step.
+    fn under_root(&self, origin: Option<usize>, first: &str, rest: &[String]) -> Option<usize> {
         self.roots
             .get(first)?
             .iter()
-            .find_map(|&r| self.descend(r, rest))
+            .find_map(|&r| self.descend(origin, r, rest))
+    }
+
+    /// Whether a scope is `origin` or owns it at any depth. A reference
+    /// written inside a namespace sees its private members.
+    fn encloses(&self, ns: usize, origin: Option<usize>) -> bool {
+        let mut s = origin;
+        while let Some(id) = s {
+            if id == ns {
+                return true;
+            }
+            s = self.parent_of(id);
+        }
+        false
+    }
+
+    /// Whether a member may be reached with an access mode.
+    fn visible(&self, member: usize, access: Access) -> bool {
+        let vis = self
+            .scopes
+            .get(member)
+            .map_or(Visibility::Public, |s| s.visibility);
+        match access {
+            Access::Inside => true,
+            Access::Inherit => vis != Visibility::Private,
+            Access::Outside => vis == Visibility::Public,
+        }
     }
 
     /// Whether a name resolves to a model element or a standard library package.
@@ -698,9 +826,9 @@ impl Resolver {
     fn owned_or_inherited(&self, id: usize, seg: &str) -> Option<usize> {
         // `a.B::c`: a qualified segment descends through its parts.
         let mut parts = seg.split("::");
-        let mut cur = self.lookup_member(id, parts.next()?, true)?;
+        let mut cur = self.lookup_member(id, parts.next()?, Access::Inherit)?;
         for p in parts {
-            cur = self.lookup_member(cur, p, false)?;
+            cur = self.lookup_member(cur, p, Access::Inside)?;
         }
         Some(cur)
     }
@@ -747,7 +875,7 @@ impl Resolver {
         let mut crossed = false;
         for part in name.parts.iter().skip(1) {
             crossed |= self.is_nested_scope(id) && !allowed.contains(&id);
-            let Some(next) = self.lookup_member(id, part, true) else {
+            let Some(next) = self.lookup_member(id, part, Access::Inside) else {
                 return false;
             };
             id = next;
@@ -757,12 +885,12 @@ impl Resolver {
             let Some(head) = parts.next() else {
                 return false;
             };
-            let Some(mut cur) = self.lookup_member(id, head, true) else {
+            let Some(mut cur) = self.lookup_member(id, head, Access::Inherit) else {
                 return false;
             };
             for p in parts {
                 crossed |= self.is_nested_scope(cur) && !allowed.contains(&cur);
-                let Some(next) = self.lookup_member(cur, p, false) else {
+                let Some(next) = self.lookup_member(cur, p, Access::Inside) else {
                     return false;
                 };
                 cur = next;
@@ -904,7 +1032,7 @@ impl Resolver {
                         if !seen.insert(b) {
                             continue;
                         }
-                        if let Some(h) = self.lookup_member(b, &last, false) {
+                        if let Some(h) = self.lookup_member(b, &last, Access::Inherit) {
                             if h != id {
                                 return true;
                             }
@@ -998,54 +1126,83 @@ impl Resolver {
         let rest = parts.get(1..).unwrap_or(&[]);
         let mut s = Some(scope);
         while let Some(id) = s {
-            if let Some(hit) = self.lookup_member(id, first, false) {
-                return self.descend(hit, rest);
+            if let Some(hit) = self.lookup_member(id, first, Access::Inside) {
+                return self.descend(Some(scope), hit, rest);
             }
             s = self.scopes.get(id).and_then(|x| x.parent);
         }
-        self.under_root(first, rest)
+        self.under_root(Some(scope), first, rest)
     }
 
-    /// A member of a scope by name: owned, imported, or inherited through
-    /// typing and specialization. With `public_only`, a private import does
-    /// not count, as when the scope is itself imported with `::*`.
-    fn lookup_member(&self, id: usize, name: &str, public_only: bool) -> Option<usize> {
-        let key = (id, name.to_string(), public_only);
+    /// A member of a scope by name: owned, then inherited through typing
+    /// and specialization, then imported. The pilot's order, KerML 7.3.2.1:
+    /// an inherited membership hides an imported one of the same name.
+    /// `access` says which members and imports count.
+    fn lookup_member(&self, id: usize, name: &str, access: Access) -> Option<usize> {
+        let key = (id, name.to_string(), access);
         if let Some(&hit) = self.memo.borrow().get(&key) {
             return hit;
         }
         if let Some(&hit) = self.scratch.borrow().get(&key) {
             return hit;
         }
-        if !self.active.borrow_mut().insert(key.clone()) {
-            self.cuts.set(self.cuts.get().saturating_add(1));
+        if let Some(&at) = self.active.borrow().get(&key) {
+            self.cut(at);
             return None;
         }
-        let cuts_before = self.cuts.get();
-        let hit = self.lookup_member_uncached(id, name, public_only);
-        let outermost = {
-            let mut active = self.active.borrow_mut();
-            active.remove(&key);
-            active.is_empty()
-        };
-        if self.cuts.get() == cuts_before {
+        let frame = self.enter();
+        self.active.borrow_mut().insert(key.clone(), frame.0);
+        let hit = self.lookup_member_uncached(id, name, access);
+        self.active.borrow_mut().remove(&key);
+        if self.leave(frame) {
             self.memo.borrow_mut().insert(key, hit);
         } else {
             self.scratch.borrow_mut().insert(key, hit);
         }
-        if outermost {
-            self.scratch.borrow_mut().clear();
-        }
         hit
     }
 
-    fn lookup_member_uncached(&self, id: usize, name: &str, public_only: bool) -> Option<usize> {
+    fn lookup_member_uncached(&self, id: usize, name: &str, access: Access) -> Option<usize> {
         let scope = self.scopes.get(id)?;
         if let Some(&m) = scope.members.get(name) {
+            if self.visible(m, access) {
+                return Some(m);
+            }
+        }
+        if let Some(m) = self.lookup_inherited(id, name, access) {
             return Some(m);
         }
+        self.lookup_imports(id, name, access)
+    }
+
+    /// A member a scope inherits: from the table of its bases, else through
+    /// the imports of a base. A private member of a base is never
+    /// inherited, and from outside only a public one is visible.
+    fn lookup_inherited(&self, id: usize, name: &str, access: Access) -> Option<usize> {
+        let inherited = self.inherited(id);
+        if let Some(&m) = inherited.names.get(name) {
+            if self.visible(m, access) {
+                return Some(m);
+            }
+        }
+        for &s in &inherited.importers {
+            if let Some(m) = self.lookup_imports(s, name, Access::Inherit) {
+                if self.visible(m, access) {
+                    return Some(m);
+                }
+            }
+        }
+        None
+    }
+
+    /// A member the imports of a scope bring. From outside, a private or
+    /// protected import does not count. A `*` or `**` import sees the public
+    /// members of its target, every member with `import all` or when the
+    /// importing scope sits inside the target.
+    fn lookup_imports(&self, id: usize, name: &str, access: Access) -> Option<usize> {
+        let scope = self.scopes.get(id)?;
         for imp in &scope.imports {
-            if public_only && !imp.public {
+            if access != Access::Inside && !imp.public {
                 continue;
             }
             if let Some(alias) = imp.scope.strip_prefix("alias:") {
@@ -1080,14 +1237,29 @@ impl Resolver {
                 }
                 "*" => {
                     for t in self.import_targets(id, &imp.target) {
-                        if let Some(m) = self.lookup_member(t, name, !imp.all) {
+                        let through = if imp.all || self.encloses(t, Some(id)) {
+                            Access::Inside
+                        } else {
+                            Access::Outside
+                        };
+                        if let Some(m) = self.lookup_member(t, name, through) {
                             return Some(m);
                         }
                     }
                 }
                 "**" => {
                     for t in self.import_targets(id, &imp.target) {
-                        if let Some(m) = self.find_recursive(t, name, 0) {
+                        // KerML 7.2.5.4: `import P::**` imports `P` itself,
+                        // then its members at every depth.
+                        if imp.target.last().map(String::as_str) == Some(name) {
+                            return Some(t);
+                        }
+                        let through = if imp.all || self.encloses(t, Some(id)) {
+                            Access::Inside
+                        } else {
+                            Access::Outside
+                        };
+                        if let Some(m) = self.find_recursive(t, name, through, 0) {
                             return Some(m);
                         }
                     }
@@ -1095,14 +1267,115 @@ impl Resolver {
                 _ => {}
             }
         }
-        // Inherited: a member of what the scope is typed by, specializes,
-        // or implicitly specializes by its kind.
-        for t in self.base_scopes(id) {
-            if let Some(m) = self.lookup_member(t, name, true) {
-                return Some(m);
+        None
+    }
+
+    /// The inherited table of a scope, built once. The bases come first
+    /// base first, each with its own visible members before what it
+    /// inherits. A scope that adds nothing to the table of its first base
+    /// shares that table, so a chain of ten thousand specializations holds
+    /// one.
+    fn inherited(&self, id: usize) -> Rc<Inherited> {
+        if let Some(v) = self.inherited_memo.borrow().get(&id) {
+            return Rc::clone(v);
+        }
+        if let Some(v) = self.inherited_scratch.borrow().get(&id) {
+            return Rc::clone(v);
+        }
+        if let Some(&at) = self.inherited_active.borrow().get(&id) {
+            self.cut(at);
+            return Rc::new(Inherited::default());
+        }
+        let frame = self.enter();
+        self.inherited_active.borrow_mut().insert(id, frame.0);
+        let out = self.inherited_uncached(id);
+        self.inherited_active.borrow_mut().remove(&id);
+        if self.leave(frame) {
+            self.inherited_memo.borrow_mut().insert(id, Rc::clone(&out));
+        } else {
+            self.inherited_scratch
+                .borrow_mut()
+                .insert(id, Rc::clone(&out));
+        }
+        out
+    }
+
+    fn inherited_uncached(&self, id: usize) -> Rc<Inherited> {
+        let mut out = Inherited::default();
+        let mut first: Option<Rc<Inherited>> = None;
+        let mut first_adds = false;
+        for (k, t) in self.base_scopes(id).into_iter().enumerate() {
+            let Some(ts) = self.scopes.get(t) else {
+                continue;
+            };
+            let mut adds = false;
+            for (n, &m) in &ts.members {
+                if self.visible(m, Access::Inherit) && !out.names.contains_key(n) {
+                    out.names.insert(n.clone(), m);
+                    adds = true;
+                }
+            }
+            if !ts.imports.is_empty() && !out.importers.contains(&t) {
+                out.importers.push(t);
+                adds = true;
+            }
+            let inner = self.inherited(t);
+            for (n, &m) in &inner.names {
+                if !out.names.contains_key(n) {
+                    out.names.insert(n.clone(), m);
+                }
+            }
+            for &s in &inner.importers {
+                if !out.importers.contains(&s) {
+                    out.importers.push(s);
+                }
+            }
+            if k == 0 {
+                first = Some(inner);
+                first_adds = adds;
             }
         }
-        None
+        match first {
+            Some(f)
+                if !first_adds
+                    && out.names.len() == f.names.len()
+                    && out.importers.len() == f.importers.len() =>
+            {
+                f
+            }
+            _ => Rc::new(out),
+        }
+    }
+
+    /// Open a memoized frame: its depth, and the low mark of the frame
+    /// that opened it.
+    fn enter(&self) -> (usize, usize) {
+        let depth = self.depth.get();
+        self.depth.set(depth.saturating_add(1));
+        (depth, self.low.replace(usize::MAX))
+    }
+
+    /// A lookup met a frame still open at `depth`: every frame above it is
+    /// on a cycle and its result may be short.
+    fn cut(&self, depth: usize) {
+        self.low.set(self.low.get().min(depth));
+    }
+
+    /// Close a frame. True when its result is complete: no cut under it
+    /// reached a frame below it, so it is the root of any cycle it met and
+    /// may be memoized. A short result is kept in the scratch maps until
+    /// the outermost frame closes.
+    fn leave(&self, frame: (usize, usize)) -> bool {
+        let (depth, saved_low) = frame;
+        let low = self.low.get();
+        self.low.set(saved_low.min(low));
+        self.depth.set(depth);
+        if depth == 0 {
+            self.scratch.borrow_mut().clear();
+            self.bases_scratch.borrow_mut().clear();
+            self.inherited_scratch.borrow_mut().clear();
+        }
+        low >= depth
     }
 
     /// The scopes a scope inherits from: what it specializes, subsets or
@@ -1115,15 +1388,21 @@ impl Resolver {
         if let Some(v) = self.bases_memo.borrow().get(&id) {
             return v.clone();
         }
-        if !self.bases_active.borrow_mut().insert(id) {
-            self.cuts.set(self.cuts.get().saturating_add(1));
+        if let Some(v) = self.bases_scratch.borrow().get(&id) {
+            return v.clone();
+        }
+        if let Some(&at) = self.bases_active.borrow().get(&id) {
+            self.cut(at);
             return Vec::new();
         }
-        let cuts_before = self.cuts.get();
+        let frame = self.enter();
+        self.bases_active.borrow_mut().insert(id, frame.0);
         let out = self.base_scopes_uncached(id);
         self.bases_active.borrow_mut().remove(&id);
-        if self.cuts.get() == cuts_before {
+        if self.leave(frame) {
             self.bases_memo.borrow_mut().insert(id, out.clone());
+        } else {
+            self.bases_scratch.borrow_mut().insert(id, out.clone());
         }
         out
     }
@@ -1157,11 +1436,9 @@ impl Resolver {
         // `Focus::image`.
         if let (Some(name), Some(parent)) = (scope.path.last(), scope.parent) {
             if !name.starts_with('#') {
-                for b in self.base_scopes(parent) {
-                    if let Some(h) = self.lookup_member(b, name, true) {
-                        if h != id && !out.contains(&h) {
-                            out.push(h);
-                        }
+                if let Some(h) = self.lookup_inherited(parent, name, Access::Inside) {
+                    if h != id && !out.contains(&h) {
+                        out.push(h);
                     }
                 }
             }
@@ -1243,6 +1520,7 @@ impl Resolver {
             .filter_map(|base| {
                 let parts: Vec<String> = base.split("::").map(str::to_string).collect();
                 self.under_root(
+                    None,
                     parts.first().map_or("", String::as_str),
                     parts.get(1..).unwrap_or(&[]),
                 )
@@ -1250,9 +1528,14 @@ impl Resolver {
             .collect()
     }
 
-    /// The scopes an import target names. A root name that two files
-    /// declare names both.
+    /// The scopes an import target names, once per import. A root name
+    /// that two files declare names both.
     fn import_targets(&self, from: usize, target: &[String]) -> Vec<usize> {
+        let key = (from, target.to_vec());
+        if let Some(v) = self.targets_memo.borrow().get(&key) {
+            return v.clone();
+        }
+        let frame = self.enter();
         let mut out = Vec::new();
         if let Some(t) = self.lookup_from(from, target, 1) {
             out.push(t);
@@ -1266,6 +1549,9 @@ impl Resolver {
                 }
             }
         }
+        if self.leave(frame) {
+            self.targets_memo.borrow_mut().insert(key, out.clone());
+        }
         out
     }
 
@@ -1277,14 +1563,14 @@ impl Resolver {
         let mut s = Some(from);
         let mut hit = None;
         while let Some(id) = s {
-            match self.lookup_member(id, first, false) {
+            match self.lookup_member(id, first, Access::Inside) {
                 Some(h) if h != exclude => {
                     hit = Some(h);
                     break;
                 }
                 _ => {}
             }
-            if let Some(h) = self.inherited_only(id, first) {
+            if let Some(h) = self.lookup_inherited(id, first, Access::Inside) {
                 if h != exclude {
                     hit = Some(h);
                     break;
@@ -1293,8 +1579,8 @@ impl Resolver {
             s = self.scopes.get(id).and_then(|x| x.parent);
         }
         let mut id = match hit {
-            Some(h) => self.descend(h, rest)?,
-            None => self.under_root(first, rest)?,
+            Some(h) => self.descend(Some(from), h, rest)?,
+            None => self.under_root(Some(from), first, rest)?,
         };
         for seg in &q.chain {
             id = self.owned_or_inherited(id, seg)?;
@@ -1302,45 +1588,119 @@ impl Resolver {
         Some(id)
     }
 
-    /// A name as the scope inherits it, through its typings, specializations
-    /// and implicit bases, never through its own members.
-    fn inherited_only(&self, id: usize, first: &str) -> Option<usize> {
-        for t in self.base_scopes(id) {
-            if let Some(hit) = self.lookup_member(t, first, true) {
-                return Some(hit);
-            }
-        }
-        None
-    }
-
-    fn find_recursive(&self, id: usize, name: &str, depth: usize) -> Option<usize> {
+    /// A member of a scope or of a member of it at any depth, through the
+    /// members `access` lets a `**` import see.
+    fn find_recursive(&self, id: usize, name: &str, access: Access, depth: usize) -> Option<usize> {
         if depth > 64 {
             return None;
         }
         let scope = self.scopes.get(id)?;
-        if let Some(m) = self.lookup_member(id, name, true) {
+        if let Some(m) = self.lookup_member(id, name, access) {
             return Some(m);
         }
         for &m in scope.members.values() {
-            if let Some(hit) = self.find_recursive(m, name, depth.saturating_add(1)) {
+            if !self.visible(m, access) {
+                continue;
+            }
+            if let Some(hit) = self.find_recursive(m, name, access, depth.saturating_add(1)) {
                 return Some(hit);
             }
         }
         None
     }
 
-    fn descend(&self, mut id: usize, rest: &[String]) -> Option<usize> {
+    /// Follow a qualified name through its segments. A segment written
+    /// inside the namespace it names sees every member, one written outside
+    /// sees the public members only.
+    fn descend(&self, origin: Option<usize>, mut id: usize, rest: &[String]) -> Option<usize> {
         for part in rest {
-            id = self.lookup_member(id, part, true)?;
+            let access = if self.encloses(id, origin) {
+                Access::Inside
+            } else {
+                Access::Outside
+            };
+            id = self.lookup_member(id, part, access)?;
         }
         Some(id)
+    }
+
+    /// A member of a scope by name whatever its visibility: owned, inherited
+    /// from a base at any depth, or brought by a `*` or `**` import. For the
+    /// note that says why a name is not visible.
+    fn any_member(&self, id: usize, name: &str, seen: &mut HashSet<usize>) -> Option<usize> {
+        if !seen.insert(id) {
+            return None;
+        }
+        let scope = self.scopes.get(id)?;
+        if let Some(&m) = scope.members.get(name) {
+            return Some(m);
+        }
+        for b in self.base_scopes(id) {
+            if let Some(m) = self.any_member(b, name, seen) {
+                return Some(m);
+            }
+        }
+        for imp in &scope.imports {
+            if !matches!(imp.scope.as_str(), "*" | "**") {
+                continue;
+            }
+            for t in self.import_targets(id, &imp.target) {
+                if let Some(m) = self.any_member(t, name, seen) {
+                    return Some(m);
+                }
+            }
+        }
+        None
+    }
+
+    /// The hidden element a name would reach if visibility did not apply:
+    /// a member of the prefix, or of a scope that encloses the reference,
+    /// whose visibility word keeps it out of reach. With the word.
+    fn hidden(&self, from: Option<usize>, name: &QName) -> Option<(usize, Visibility)> {
+        let (owner, last) = match name.parts.as_slice() {
+            [] => return None,
+            [single] => (None, single),
+            [prefix @ .., last] => {
+                let q = QName {
+                    parts: prefix.to_vec(),
+                    chain: Vec::new(),
+                    span: name.span,
+                };
+                (Some(self.resolve(from, &q)?), last)
+            }
+        };
+        let mut seen = HashSet::new();
+        let hit = match owner {
+            Some(o) => self.any_member(o, last, &mut seen),
+            None => {
+                let mut s = from;
+                let mut hit = None;
+                while let Some(id) = s {
+                    hit = self.any_member(id, last, &mut seen);
+                    if hit.is_some() {
+                        break;
+                    }
+                    s = self.parent_of(id);
+                }
+                hit
+            }
+        }?;
+        let vis = self.scopes.get(hit)?.visibility;
+        (vis != Visibility::Public).then_some((hit, vis))
+    }
+
+    /// Where a scope is declared: the path of its file and its span.
+    fn declared_at(&self, id: usize) -> Option<(String, Span)> {
+        let s = self.scopes.get(id)?;
+        let path = self.models.get(s.file)?.path.clone();
+        Some((path, s.span))
     }
 }
 
 /// Visit every element of every model with the scope it sits in and its own
 /// scope id, when it has a name.
 pub fn visit<'a>(
-    ix: &Resolver,
+    ix: &Resolver<'_>,
     models: &'a [Model],
     f: &mut dyn FnMut(&'a Model, &'a Element, Option<usize>, Option<usize>),
 ) {
@@ -1352,7 +1712,7 @@ pub fn visit<'a>(
 }
 
 fn visit_element<'a>(
-    ix: &Resolver,
+    ix: &Resolver<'_>,
     m: &'a Model,
     el: &'a Element,
     scope: Option<usize>,
@@ -1603,7 +1963,7 @@ pub fn check_names_with(
 /// did not close. Or the first segment is a plain name that a skipped run
 /// declared, that may be inherited from an unknown type, or that a failed
 /// import in scope would have supplied.
-fn follow_on(ix: &Resolver, m: &Miss, broken: &[&Miss]) -> bool {
+fn follow_on(ix: &Resolver<'_>, m: &Miss, broken: &[&Miss]) -> bool {
     if !matches!(m.role, MissRole::Name) {
         return false;
     }
@@ -1626,7 +1986,7 @@ fn follow_on(ix: &Resolver, m: &Miss, broken: &[&Miss]) -> bool {
 
 /// The scope of the longest prefix of a name that resolves, when a
 /// prefix shorter than the whole name resolves.
-fn longest_prefix_id(ix: &Resolver, m: &Miss) -> Option<usize> {
+fn longest_prefix_id(ix: &Resolver<'_>, m: &Miss) -> Option<usize> {
     let parts = &m.name.parts;
     let chain = &m.name.chain;
     let mut k = parts.len().saturating_sub(1);
@@ -1666,7 +2026,7 @@ fn longest_prefix_id(ix: &Resolver, m: &Miss) -> Option<usize> {
 /// a plain import supplies its last segment. The namespace the import
 /// itself names is not supplied by it: a reference under that namespace
 /// is a note on the import fault, see `namespace_faults`.
-fn broken_import_supplies(ix: &Resolver, broken: &[&Miss], m: &Miss, name: &str) -> bool {
+fn broken_import_supplies(ix: &Resolver<'_>, broken: &[&Miss], m: &Miss, name: &str) -> bool {
     let mut s = m.from.first().copied().flatten();
     while let Some(id) = s {
         if broken.iter().any(|b| {
@@ -1686,7 +2046,7 @@ fn broken_import_supplies(ix: &Resolver, broken: &[&Miss], m: &Miss, name: &str)
 /// under it as a note. A name whose prefix resolves names the member that
 /// is missing. A plain name that nothing declares points at a failed import
 /// in its scope, when there is one.
-fn explain(ix: &Resolver, misses: &[&Miss]) -> Vec<Diagnostic> {
+fn explain(ix: &Resolver<'_>, misses: &[&Miss]) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     let broken: Vec<&Miss> = misses
         .iter()
@@ -1694,12 +2054,15 @@ fn explain(ix: &Resolver, misses: &[&Miss]) -> Vec<Diagnostic> {
         .copied()
         .collect();
     for b in &broken {
-        let d = Diagnostic::at(
+        let mut d = Diagnostic::at(
             Code::UnresolvedImport,
             b.path.clone(),
             b.name.span,
             format!("import \"{}\" names nothing", b.name.text()),
         );
+        if let Some((path, span, text)) = hidden_note(ix, b) {
+            d = d.note(path, span, text);
+        }
         out.push(with_near_name(ix, b, d));
     }
     let mut namespaces: Vec<(String, Vec<&Miss>)> = Vec::new();
@@ -1749,6 +2112,9 @@ fn explain(ix: &Resolver, misses: &[&Miss]) -> Vec<Diagnostic> {
                             m.name.span,
                             format!("unresolved name \"{}\"", m.name.text()),
                         );
+                        if let Some((path, span, text)) = hidden_note(ix, m) {
+                            d = d.note(path, span, text);
+                        }
                         if let Some(b) = broken_import_in_scope(ix, &broken, m) {
                             d = d.note(
                                 b.path.clone(),
@@ -1763,12 +2129,17 @@ fn explain(ix: &Resolver, misses: &[&Miss]) -> Vec<Diagnostic> {
                     }
                 }
                 Prefix::Some(prefix, missing, id) => {
-                    let d = Diagnostic::at(
+                    let hidden = hidden_note(ix, m);
+                    let visible = if hidden.is_some() { "visible " } else { "" };
+                    let mut d = Diagnostic::at(
                         Code::NoSuchMember,
                         m.path.clone(),
                         m.name.span,
-                        format!("\"{prefix}\" has no member \"{missing}\""),
+                        format!("\"{prefix}\" has no {visible}member \"{missing}\""),
                     );
+                    if let Some((path, span, text)) = hidden {
+                        d = d.note(path, span, text);
+                    }
                     rest.push(near_member(ix, m, d, &prefix, &missing, id));
                 }
             },
@@ -1777,6 +2148,15 @@ fn explain(ix: &Resolver, misses: &[&Miss]) -> Vec<Diagnostic> {
     namespace_faults(&broken, namespaces, &mut out);
     out.extend(rest);
     out
+}
+
+/// The note on a miss whose name a visibility word hides: where the hidden
+/// element is declared, and the word. KerML 7.2.5.2.
+fn hidden_note(ix: &Resolver<'_>, m: &Miss) -> Option<(String, Span, String)> {
+    let from = m.from.first().copied().flatten();
+    let (id, vis) = ix.hidden(from, &m.name)?;
+    let (path, span) = ix.declared_at(id)?;
+    Some((path, span, format!("declared {} here", vis.word())))
 }
 
 /// One fault per namespace no file defines, with the count and the first
@@ -1857,7 +2237,7 @@ enum Prefix {
     Some(String, String, Option<usize>),
 }
 
-fn longest_prefix(ix: &Resolver, m: &Miss) -> Prefix {
+fn longest_prefix(ix: &Resolver<'_>, m: &Miss) -> Prefix {
     let parts = &m.name.parts;
     let chain = &m.name.chain;
     // Package path first: A::B::C. Try A::B, then A.
@@ -1899,7 +2279,11 @@ fn longest_prefix(ix: &Resolver, m: &Miss) -> Prefix {
 }
 
 /// A failed import in the scope of a miss, or in a scope that owns it.
-fn broken_import_in_scope<'a>(ix: &Resolver, broken: &[&'a Miss], m: &Miss) -> Option<&'a Miss> {
+fn broken_import_in_scope<'a>(
+    ix: &Resolver<'_>,
+    broken: &[&'a Miss],
+    m: &Miss,
+) -> Option<&'a Miss> {
     let mut s = m.from.first().copied().flatten();
     while let Some(id) = s {
         if let Some(b) = broken
@@ -1915,7 +2299,7 @@ fn broken_import_in_scope<'a>(ix: &Resolver, broken: &[&'a Miss], m: &Miss) -> O
 
 /// The near-name help for a miss, by where it fails: a plain name against
 /// the names in scope, a member against the members of its prefix.
-fn with_near_name(ix: &Resolver, m: &Miss, d: Diagnostic) -> Diagnostic {
+fn with_near_name(ix: &Resolver<'_>, m: &Miss, d: Diagnostic) -> Diagnostic {
     match longest_prefix(ix, m) {
         Prefix::None => near_in_scope(ix, m, d),
         Prefix::Some(prefix, missing, id) => near_member(ix, m, d, &prefix, &missing, id),
@@ -1923,7 +2307,7 @@ fn with_near_name(ix: &Resolver, m: &Miss, d: Diagnostic) -> Diagnostic {
 }
 
 /// A help that names a similar name in scope, when there is one.
-fn near_in_scope(ix: &Resolver, m: &Miss, d: Diagnostic) -> Diagnostic {
+fn near_in_scope(ix: &Resolver<'_>, m: &Miss, d: Diagnostic) -> Diagnostic {
     let Some(first) = m.name.parts.first() else {
         return d;
     };
@@ -1951,7 +2335,7 @@ fn near_in_scope(ix: &Resolver, m: &Miss, d: Diagnostic) -> Diagnostic {
 
 /// A help that names a similar member of the prefix, when there is one.
 fn near_member(
-    ix: &Resolver,
+    ix: &Resolver<'_>,
     m: &Miss,
     d: Diagnostic,
     prefix: &str,
@@ -1984,7 +2368,7 @@ fn near_member(
 
 /// The dotted form of a name that reaches a feature with `::` through a
 /// usage: the first prefix that names a feature, then `.` segments.
-fn dotted(ix: &Resolver, m: &Miss) -> Option<String> {
+fn dotted(ix: &Resolver<'_>, m: &Miss) -> Option<String> {
     let parts = &m.name.parts;
     for k in 1..parts.len() {
         let q = QName {
@@ -2058,8 +2442,8 @@ fn edit_distance(a: &str, b: &str) -> usize {
 }
 
 /// Name checks inside one expression, with the names its bodies declare.
-struct ExprCheck<'a> {
-    ix: &'a Resolver,
+struct ExprCheck<'a, 'm> {
+    ix: &'a Resolver<'m>,
     path: &'a str,
     from: [Option<usize>; 2],
     locals: Vec<String>,
@@ -2073,7 +2457,7 @@ struct ExprCheck<'a> {
     invoke: Option<usize>,
 }
 
-impl ExprCheck<'_> {
+impl ExprCheck<'_, '_> {
     fn name(&mut self, q: &QName) {
         if let [first] = q.parts.as_slice() {
             if self.locals.iter().any(|l| l == first) {
