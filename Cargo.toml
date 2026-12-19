@@ -3,7 +3,7 @@ members = [".", "verified"]
 
 [package]
 name = "scanml"
-version = "0.4.0"
+version = "0.5.0"
 edition = "2021"
 rust-version = "1.94"
 description = "scanml: a SysML v2 textual-notation parser, name resolver and model gate"

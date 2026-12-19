@@ -4,6 +4,8 @@ Every notable change to scanml is recorded here. The form is [Keep a Changelog 1
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-19
+
 - `[expressions] quantity_kinds`, code `R017`: a value carries the quantity kind of its type, and both sides of `+`, `-` and a comparison carry one kind, read from the library's unit and `mRef` types. The pilot passes `attribute m : MassValue = 5[s]` and `5[kg] + 2[s]`, probe `u1.sysml` on 2026-12-19. `*` and `/` pass as unknown. Rationale: `docs/rationale/scanml.md`, branch W4.
 
 ## [0.4.0] - 2026-12-19
@@ -126,7 +128,8 @@ First release.
 - Feature paths such as `car.engine.port` resolve through types and inheritance. Every end of a connection, interface, allocation, binding, flow or succession must resolve.
 - `scanml parse`, `scanml check [--staged]`, `scanml version`.
 
-[Unreleased]: https://github.com/williamweatherholtz/sysmlv2-parser-rs/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/williamweatherholtz/sysmlv2-parser-rs/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/williamweatherholtz/sysmlv2-parser-rs/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/williamweatherholtz/sysmlv2-parser-rs/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/williamweatherholtz/sysmlv2-parser-rs/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/williamweatherholtz/sysmlv2-parser-rs/compare/v0.1.0...v0.2.0
