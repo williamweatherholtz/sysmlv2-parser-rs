@@ -985,3 +985,93 @@ fn a_byte_order_mark_is_not_a_character_and_takes_no_column() {
         "columns count from the text, not the mark"
     );
 }
+
+// ---- visibility: KerML 7.2.5.2 and 8.2.3.5.3
+
+/// The one diagnostic of a text, with its code.
+fn one(text: &str, code: Code) -> Diagnostic {
+    let out = resolve(&[("v.sysml", text)]);
+    assert_eq!(out.len(), 1, "{out:?}");
+    assert_eq!(out[0].code, code, "{out:?}");
+    out[0].clone()
+}
+
+#[test]
+fn a_private_member_is_not_visible_by_qualified_name_from_outside() {
+    let d = one(
+        "package P { private part def Secret; }\npackage Q { part s : P::Secret; }",
+        Code::NoSuchMember,
+    );
+    assert_eq!(d.message, "\"P\" has no visible member \"Secret\"");
+    assert_eq!(d.notes.len(), 1, "{d:?}");
+    assert_eq!(d.notes[0].text, "declared private here");
+    assert_eq!(d.notes[0].span, range(1, 30, 36));
+}
+
+#[test]
+fn a_private_member_does_not_come_through_a_wildcard_import() {
+    let d = one(
+        "package P { private part def Secret; }\npackage Q { public import P::*; part s : Secret; }",
+        Code::UnresolvedName,
+    );
+    assert_eq!(d.message, "unresolved name \"Secret\"");
+    assert_eq!(d.notes[0].text, "declared private here");
+}
+
+#[test]
+fn a_private_member_does_not_come_through_a_named_import() {
+    let d = one(
+        "package P { private part def Secret; }\npackage Q { public import P::Secret; }",
+        Code::UnresolvedImport,
+    );
+    assert_eq!(d.message, "import \"P::Secret\" names nothing");
+    assert_eq!(d.notes[0].text, "declared private here");
+}
+
+#[test]
+fn a_private_member_of_a_base_is_not_inherited() {
+    let d = one(
+        "package P { part def Base { private part hidden; } }\npackage Q { part def Sub :> P::Base { part k; connect hidden to k; } }",
+        Code::UnresolvedName,
+    );
+    assert_eq!(d.message, "unresolved name \"hidden\"");
+    assert_eq!(d.notes[0].text, "declared private here");
+}
+
+#[test]
+fn a_recursive_import_does_not_reach_a_private_member() {
+    let d = one(
+        "package Outer { package P { private part def Secret; } }\npackage Q { public import Outer::**; part s : Secret; }",
+        Code::UnresolvedName,
+    );
+    assert_eq!(d.message, "unresolved name \"Secret\"");
+}
+
+#[test]
+fn a_protected_member_is_not_visible_by_qualified_name_from_outside() {
+    let d = one(
+        "package P { protected part def Prot; }\npackage Q { part s : P::Prot; }",
+        Code::NoSuchMember,
+    );
+    assert_eq!(d.message, "\"P\" has no visible member \"Prot\"");
+    assert_eq!(d.notes[0].text, "declared protected here");
+}
+
+#[test]
+fn a_private_member_is_visible_inside_its_namespace_and_a_protected_one_to_what_inherits() {
+    let text = "package P {\n\
+        private part def Secret;\n\
+        part a : Secret;\n\
+        part b : P::Secret;\n\
+        package Inner { part c : Secret; }\n\
+        protected part def Prot;\n\
+        part def Base { private part hidden; protected part shown; }\n\
+    }\n\
+    package Q {\n\
+        part def Sub :> P::Base { part k; connect shown to k; }\n\
+        part def Sub2 :> Sub { part k2; connect shown to k2; }\n\
+    }\n\
+    package R { public import all P::*; part s : Secret; part t : Prot; }";
+    let out = resolve(&[("v.sysml", text)]);
+    assert!(out.is_empty(), "{out:?}");
+}

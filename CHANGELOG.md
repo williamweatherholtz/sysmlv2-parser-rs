@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Visibility, KerML 7.2.5.2 and 8.2.3.5.3. A private member is visible inside its namespace only, a protected one inside it and to what inherits from it, a public one everywhere. A qualified name from outside, a `*` or `**` import and inheritance reach the public members, `import all` reaches every member. Before, every member resolved from everywhere. A hidden member is `N002 "P" has no visible member "Secret"`, a plain name or an import that a visibility word hides keeps its message, and each carries a note at the declaration, `declared private here`. The release corpus and seventeen community repositories give no new fault.
+- Resolve order is owned, inherited, imported, the pilot's `KerMLScope` order. KerML 7.3.2.1: an inherited membership hides an imported one of the same name. Before, an import hid an inherited member.
+- `import P::**` brings `P` itself, then its members at every depth, KerML 7.2.5.4. Before, `P::X` after that import was `N001 namespace "P" is not defined`. In the SysML-v2-Models community set four `N003` faults under such imports go away.
+- The inherited members of a scope sit in one table per scope, built once and shared along a specialization chain that adds nothing. A lookup no longer walks and memoizes every base below the scope, which stored n squared entries for a chain of n. Measured in release on a chain of ten thousand `part p_i :> p_{i-1}`: 32.4 s before, 0.24 s and 36 MiB after. Five thousand: 7.1 s before, 0.14 s after. A cycle cut now leaves only the frames inside the cycle out of the memo, where before it left out every frame above the cut too. The scopes an import target names are memoized per import. A chain of two thousand `import Q::*` re-exports takes 2.3 s where it took 6.1 s, and its memory stays at 400 MiB: the memo holds one miss per imported package per name, which a re-export chain makes n squared.
+- `Resolver<'m>` borrows the models it is built from. A scope id cannot outlive them.
+
 - A source line longer than `render::MAX_LINE`, 100 characters, is shown as a window of 100 around the spans on it, `...` at each cut end, the marks moved with it. A line at the limit is shown whole.
 
 - A byte order mark at the start of a file is dropped before the lexer walks the text. It was `L005 unexpected character "\u{feff}"`. Columns count from the first character of the text, as editors count them.

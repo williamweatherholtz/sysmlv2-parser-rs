@@ -244,3 +244,32 @@ fn nesting_far_past_the_bound_is_a_fault_not_a_crash() {
         }
     });
 }
+
+/// A specialization chain of `n` usages, `p_i :> p_{i-1}`, in one package.
+fn specialization_chain(n: usize) -> String {
+    let mut src = String::from("package P {\npart p0;\n");
+    for i in 1..n {
+        src.push_str(&format!("part p{i} :> p{};\n", i - 1));
+    }
+    src.push('}');
+    src
+}
+
+#[test]
+fn a_long_specialization_chain_resolves_in_linear_time_and_memory() {
+    // Before the inherited table, a lookup from `p_i` walked and memoized
+    // every base below it: n squared entries, 32 s for ten thousand in a
+    // release build. Now one table serves the chain, 0.24 s. The bound is
+    // loose for a slow runner and holds in a debug build.
+    let src = specialization_chain(10_000);
+    scanml::with_stack(move || {
+        let mut models = vec![scanml::parse_file("chain.sysml", &src).unwrap()];
+        let lib = scanml::stdlib::load(&scanml::stdlib::roots_needed(&models)).unwrap();
+        models.extend(lib);
+        let start = std::time::Instant::now();
+        let out = scanml::resolve::check_with_redefinitions(&models, 1);
+        assert!(out.is_empty(), "{out:?}");
+        let took = start.elapsed();
+        assert!(took.as_secs() < 10, "the chain took {took:?}");
+    });
+}

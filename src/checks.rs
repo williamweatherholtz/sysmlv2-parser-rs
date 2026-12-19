@@ -213,7 +213,7 @@ fn check_name(rules: &NamingRules, m: &Model, el: &Element, faults: &mut Vec<Dia
 
 /// Whether a scope lives under a library package: a `library package` root
 /// of the model, which includes the embedded standard library.
-fn in_library_package(ix: &Resolver, id: usize) -> bool {
+fn in_library_package(ix: &Resolver<'_>, id: usize) -> bool {
     let path = ix.path_of(id);
     let root: Vec<String> = path.split("::").take(1).map(str::to_string).collect();
     ix.id_of(&root)
@@ -297,7 +297,7 @@ fn arg_expr(a: &crate::expr::Arg) -> &Expr {
 /// The operators, functions and depth of one expression against the policy.
 /// Nested bodies are walked here, since their members are not model scopes.
 fn check_expression(
-    ix: &Resolver,
+    ix: &Resolver<'_>,
     rules: &ExpressionRules,
     m: &Model,
     el: &Element,
@@ -407,7 +407,7 @@ fn check_expression(
 }
 
 fn metadata_allowed(
-    ix: &Resolver,
+    ix: &Resolver<'_>,
     scope: Option<usize>,
     el: &Element,
     exceptions: &[String],
@@ -425,7 +425,7 @@ fn metadata_allowed(
 }
 
 fn check_library_element(
-    ix: &Resolver,
+    ix: &Resolver<'_>,
     policy: &Policy,
     m: &Model,
     el: &Element,
@@ -475,7 +475,7 @@ fn check_library_element(
 }
 
 fn check_content_element(
-    ix: &Resolver,
+    ix: &Resolver<'_>,
     policy: &Policy,
     m: &Model,
     el: &Element,
@@ -692,7 +692,7 @@ fn check_content_element(
 }
 
 fn check_connection(
-    ix: &Resolver,
+    ix: &Resolver<'_>,
     policy: &Policy,
     m: &Model,
     el: &Element,

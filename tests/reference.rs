@@ -472,3 +472,28 @@ fn accessibility_follows_the_pilots_can_access_rule() {
         assert!(u[0].contains("reaches a nested feature"), "{u:?}");
     }
 }
+
+// ---- visibility and import order: KerML 7.3.2.1 and 7.2.5.4 ----
+
+#[test]
+fn an_inherited_member_hides_an_imported_one() {
+    // KerML 7.3.2.1: a membership that would be imported is hidden by an
+    // inherited membership with the same name. Pilot `KerMLScope` resolves
+    // owned, then inherited, then imported. `v` is `Base::v`, which has
+    // `w`, not `S::v`, which has `q`.
+    let src = "package A { part def Base { part v { part w; } } package S { part v { part q; } } }\n\
+        package B { part def Sub :> A::Base { public import A::S::*; part k; connect v.w to k; connect v.q to k; } }";
+    assert_eq!(
+        unresolved(&[("o.sysml", src)]),
+        vec!["\"v\" has no member \"q\""]
+    );
+}
+
+#[test]
+fn a_recursive_import_brings_the_namespace_itself() {
+    // KerML 7.2.5.4: `import P::**` imports `P`, then its members at
+    // every depth. `import P::*::**` would leave `P` out.
+    let src = "package Outer { package P { part def X; } }\n\
+        package Q { public import Outer::P::**; part x : P::X; part y : X; }";
+    assert_eq!(unresolved(&[("r.sysml", src)]), Vec::<String>::new());
+}
