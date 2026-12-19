@@ -4,6 +4,8 @@ Every notable change to scanml is recorded here. The form is [Keep a Changelog 1
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-19
+
 - Four gaps found in a sweep of fifteen more public models, each proved against the pilot and repeated in `tests/reference.rs`. A bare `connect a to b { }` is a scope of its own, and its ends are `source` and `target` from the library's binary connection, so `flow source.x to target.y` in its body resolves. A chain segment that is a qualified name, `p.p::d`, resolves from the scope of the element before it. A metadata body redefines by qualified name: `ref VerificationMethod::kind = (...)`. `action send;` is an unnamed send node with an empty body, not a keyword used as a name.
 - A bare `connect` is governed by `[connections] untyped` alone. Before, `untyped = true` still needed `connect` in `[content] statements`, two switches for one thing. Test `a_connect_is_governed_by_connections_and_not_by_the_statement_list`.
 - A `require constraint` or `assume constraint` in a requirement body is the form `requirement_constraint` asks for, not a usage kind, so a `usages` list without `constraint` passes it. A plain constraint usage is still a usage kind. Test `a_require_constraint_is_the_requirement_form_and_not_a_usage_kind`.
@@ -122,7 +124,8 @@ First release.
 - Feature paths such as `car.engine.port` resolve through types and inheritance. Every end of a connection, interface, allocation, binding, flow or succession must resolve.
 - `scanml parse`, `scanml check [--staged]`, `scanml version`.
 
-[Unreleased]: https://github.com/williamweatherholtz/sysmlv2-parser-rs/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/williamweatherholtz/sysmlv2-parser-rs/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/williamweatherholtz/sysmlv2-parser-rs/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/williamweatherholtz/sysmlv2-parser-rs/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/williamweatherholtz/sysmlv2-parser-rs/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/williamweatherholtz/sysmlv2-parser-rs/releases/tag/v0.1.0
