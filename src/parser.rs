@@ -241,7 +241,6 @@ const TAIL_WORDS: &[&str] = &[
     "accept",
     "send",
     "if",
-    "crosses",
     "parallel",
     "terminate",
     "allocate",
@@ -370,6 +369,9 @@ struct Parser {
     /// Inside the effect of a transition: a `then` ends the effect, it
     /// belongs to the transition.
     in_effect: bool,
+    /// The statement word before the usage being parsed, such as `satisfy`
+    /// in `satisfy need :>> r by t;`, see `relationship`.
+    statement_word: Option<String>,
     /// The nesting level, see `MAX_DEPTH`.
     depth: usize,
     toks: Vec<Token>,
@@ -669,6 +671,7 @@ fn parse_with(path: &str, src: &str, recover: bool) -> (Model, Vec<Diagnostic>) 
         last_short: None,
         last_ident: Span::point(1, 1),
         in_effect: false,
+        statement_word: None,
         depth: 0,
         toks,
         classes,
@@ -1189,12 +1192,7 @@ impl Parser {
             }
         }
 
-        let mut el = if self.is_kw("package")
-            || (self.is_kw("library") && self.is_kw_at(1, "package"))
-            || (self.is_kw("standard")
-                && self.is_kw_at(1, "library")
-                && self.is_kw_at(2, "package"))
-        {
+        let mut el = if self.package_starts(0) {
             self.package()?
         } else if self.is_kw("import") {
             if visibility.is_none() {
@@ -1234,15 +1232,36 @@ impl Parser {
             || (self.is_kw("language") && matches!(self.peek_at(1), Tok::Str(_)))
         {
             self.rep()?
-        } else if self.is_kw("abstract") && self.is_kw_at(1, "package") {
-            self.bump();
-            self.package()?
         } else {
             self.feature(parent_kind)?
         };
         el.span = span.to(el.span);
         el.visibility = visibility;
         Ok(el)
+    }
+
+    /// Whether a package declaration starts at offset `n`: `package`,
+    /// `library package` or `standard library package`, with prefix
+    /// metadata allowed after `library`, SysML.xtext line 181.
+    fn package_starts(&self, n: usize) -> bool {
+        let mut i = n;
+        if self.is_kw_at(i, "standard") {
+            i = i.saturating_add(1);
+            if !self.is_kw_at(i, "library") {
+                return false;
+            }
+        }
+        if self.is_kw_at(i, "library") {
+            i = i.saturating_add(1);
+            // `library #M package L`: skip the prefix metadata.
+            while matches!(self.peek_at(i), Tok::Punct("#")) {
+                i = i.saturating_add(2);
+                while matches!(self.peek_at(i), Tok::Punct("::")) {
+                    i = i.saturating_add(2);
+                }
+            }
+        }
+        self.is_kw_at(i, "package")
     }
 
     fn package(&mut self) -> PResult<Element> {
@@ -1253,8 +1272,19 @@ impl Parser {
         } else {
             Kind::Package
         };
-        self.bump(); // package
         let mut el = Element::new(kind, span);
+        // SysML.xtext line 187 `LibraryPackage`: prefix metadata after `library`.
+        while self.eat_punct("#") {
+            let name = self.qname()?;
+            el.prefixes.push(format!("#{}", name.text()));
+            el.refs.push(Reference {
+                role: RefRole::Typing,
+                name,
+            });
+        }
+        if !self.eat_kw("package") {
+            return Err(self.err_expected("package"));
+        }
         el.name = Some(self.name_with_short()?);
         el.short_name = self.last_short.take();
         self.take_name_span(&mut el);
@@ -1304,9 +1334,12 @@ impl Parser {
         let span = self.span();
         self.bump();
         let mut el = Element::new(Kind::Alias, span);
-        el.name = Some(self.name_with_short()?);
-        el.short_name = self.last_short.take();
-        self.take_name_span(&mut el);
+        // SysML.xtext line 234 `AliasMember`: the name is optional.
+        if !self.is_kw("for") {
+            el.name = Some(self.name_with_short()?);
+            el.short_name = self.last_short.take();
+            self.take_name_span(&mut el);
+        }
         if let Err(d) = self.alias_target(&mut el) {
             self.partial = Some(el);
             return Err(d);
@@ -1530,6 +1563,18 @@ impl Parser {
             }
         }
 
+        // SysML.xtext line 181 `Package`: prefix metadata, then the
+        // declaration. No other prefix word applies to a package.
+        if self.package_starts(0) {
+            if let Some(p) = el.prefixes.iter().find(|p| !p.starts_with('#')) {
+                return Err(self.err(format!("\"{p}\" does not apply to a package")));
+            }
+            let mut pkg = self.package()?;
+            pkg.prefixes.splice(0..0, el.prefixes);
+            pkg.refs.splice(0..0, el.refs);
+            return Ok(pkg);
+        }
+
         // Kind word.
         if let Tok::Ident(s) = self.peek().clone() {
             if s == "use" && self.is_kw_at(1, "case") {
@@ -1728,6 +1773,11 @@ impl Parser {
         }
         // Name, optional for a usage. After an end name a second name may follow.
         self.eat_kw("all");
+        // KerML.xtext line 981 `Invariant`: `inv true` or `inv false`.
+        if kind == "inv" && (self.is_kw("true") || self.is_kw("false")) {
+            let word = self.word()?;
+            el.prefixes.push(word);
+        }
         if self.is_punct("[") {
             self.balanced("[", "]")?;
         }
@@ -1849,8 +1899,11 @@ impl Parser {
             }
         }
 
-        // Feature value.
+        // Feature value. A SysML definition has none, SysML.xtext line 506.
         if self.is_punct("=") || self.is_punct(":=") || self.is_kw("default") {
+            if is_def && !self.kerml {
+                return Err(self.err_definition_relation());
+            }
             if self.eat_kw("default") {
                 if !self.eat_punct("=") {
                     self.eat_punct(":=");
@@ -1882,12 +1935,36 @@ impl Parser {
         } else {
             parent_kind.map(str::to_string)
         };
-        self.body_or_semicolon(el, body_kind.as_deref())
+        self.body_or_semicolon(el, body_kind.as_deref())?;
+        if matches!(el.shorthand.as_deref(), Some("while" | "loop")) {
+            self.loop_until(el)?;
+        }
+        Ok(())
+    }
+
+    /// `until expr ;` after a loop body, SysML.xtext line 1620
+    /// `WhileLoopNode`. The condition is an expression member of the loop.
+    fn loop_until(&mut self, el: &mut Element) -> PResult<()> {
+        if !self.eat_kw("until") {
+            return Ok(());
+        }
+        self.condition(el)?;
+        self.expect_punct(";")
     }
 
     /// Typing, specialization, redefinition, subsetting, in any order.
+    ///
+    /// A `SysML` definition takes only `:>` or `specializes`, SysML.xtext
+    /// line 506 `DefinitionDeclaration`. A `KerML` classifier also takes a
+    /// multiplicity, KerML.xtext line 467. The multiplicity part comes
+    /// before `ordered` and `nonunique`, SysML.xtext line 370.
     fn relations(&mut self, el: &mut Element, is_def: bool) -> PResult<()> {
+        let sysml_def = is_def && !self.kerml;
+        let mut ordered_seen = false;
         loop {
+            if sysml_def && self.definition_refuses() {
+                return Err(self.err_definition_relation());
+            }
             if self.eat_punct(":") {
                 // `~Port` is a conjugated port type.
                 if self.eat_punct("~") {
@@ -1905,11 +1982,29 @@ impl Parser {
                 self.qname_list(role, el)?;
             } else if self.eat_punct("::>") {
                 self.qname_list(RefRole::Subsetting, el)?;
-            } else if (self.is_kw("defined") || self.is_kw("typed")) && self.is_kw_at(1, "by") {
+            } else if self.eat_punct("=>") || self.eat_kw("crosses") {
+                // SysML.xtext line 419 `Crosses`, KerML.xtext line 619.
+                self.qname_list(RefRole::Crossing, el)?;
+            } else if self.is_kw("defined") && self.is_kw_at(1, "by") {
                 self.bump();
                 self.bump();
                 self.qname_list(RefRole::Typing, el)?;
-            } else if self.eat_kw("specializes") {
+            } else if self.is_kw("typed") && self.is_kw_at(1, "by") {
+                // KerML.xtext `TypedBy`. SysML.xtext line 395 has only
+                // `:` and `defined by`.
+                if !self.kerml {
+                    return Err(self.err_kerml_only("typed by", "defined by"));
+                }
+                self.bump();
+                self.bump();
+                self.qname_list(RefRole::Typing, el)?;
+            } else if self.is_kw("specializes") {
+                // SysML.xtext line 407 `SubsetsKeyword`: a usage subsets,
+                // only a definition specializes.
+                if !self.kerml && !is_def {
+                    return Err(self.err_kerml_only("specializes", "subsets"));
+                }
+                self.bump();
                 self.qname_list(RefRole::Specialization, el)?;
             } else if self.eat_kw("subsets") {
                 self.qname_list(RefRole::Subsetting, el)?;
@@ -1939,8 +2034,15 @@ impl Parser {
             } else if self.eat_punct("~") {
                 self.qname_list(RefRole::Typing, el)?;
             } else if self.is_punct("[") {
+                if ordered_seen {
+                    return Err(self.err_code(
+                        Code::ExpectedToken,
+                        "a multiplicity comes before \"ordered\" and \"nonunique\"".into(),
+                    ));
+                }
                 self.balanced("[", "]")?;
             } else if self.is_kw("ordered") || self.is_kw("nonunique") {
+                ordered_seen = true;
                 self.bump();
             } else {
                 break;
@@ -1948,6 +2050,59 @@ impl Parser {
         }
 
         Ok(())
+    }
+
+    /// Whether the current token opens a relation a `SysML` definition
+    /// does not take: a typing, a multiplicity, a redefinition, a
+    /// subsetting or a reference.
+    fn definition_refuses(&self) -> bool {
+        match self.peek() {
+            Tok::Punct(":" | ":>>" | "::>" | "[" | "=>") => true,
+            Tok::Ident(w) => {
+                matches!(
+                    w.as_str(),
+                    "redefines" | "subsets" | "references" | "crosses"
+                ) || (matches!(w.as_str(), "defined" | "typed") && self.is_kw_at(1, "by"))
+            }
+            _ => false,
+        }
+    }
+
+    /// The fault for a relation a `SysML` definition does not take.
+    fn err_definition_relation(&self) -> ParseError {
+        let span = self.span();
+        Box::new(
+            self.diag(
+                Code::ExpectedToken,
+                format!(
+                    "a definition takes \":>\" or \"specializes\" only, found {}",
+                    self.describe()
+                ),
+            )
+            .suggest(
+                span,
+                "write \":>\" to specialize another definition, or drop the relation",
+                ":>",
+                Applicability::MaybeIncorrect,
+            ),
+        )
+    }
+
+    /// The fault for a `KerML` relation word in a `SysML` file.
+    fn err_kerml_only(&self, word: &str, instead: &str) -> ParseError {
+        let span = self.span();
+        Box::new(
+            self.diag(
+                Code::ExpectedToken,
+                format!("\"{word}\" is a KerML relation, a SysML usage takes \"{instead}\""),
+            )
+            .suggest(
+                span,
+                format!("write \"{instead}\" here"),
+                instead,
+                Applicability::MaybeIncorrect,
+            ),
+        )
     }
 
     fn is_relation_word(&self, s: &str) -> bool {
@@ -2006,17 +2161,83 @@ impl Parser {
     }
 
     /// Words after the name that reference other features, up to the body.
-    /// The tail is scanned generically: qualified names become targets.
+    /// The word that opens the tail must belong to the kind, see
+    /// `tail_opens`. The tail is then scanned generically: qualified names
+    /// become targets.
     fn tail(&mut self, el: &mut Element) -> PResult<()> {
         match self.peek() {
             Tok::Punct(";" | "{") | Tok::Eof => return Ok(()),
-            Tok::Ident(w)
-                if TAIL_WORDS.contains(&w.as_str())
-                    || matches!(w.as_str(), "ordered" | "nonunique") => {}
-            Tok::Punct("(" | "=" | ":=") => {}
+            // `do action effect : E then stateB;`: the `then` is the
+            // transition's, not the effect's.
+            Tok::Ident(w) if w == "then" && self.in_effect => return Ok(()),
+            Tok::Ident(w) if self.tail_opens(el, w) => {}
+            // `succession [1] entry then [*] middle;`: an end written as a
+            // keyword, where the name slot took the multiplicity.
+            Tok::Ident(_) | Tok::Quoted(_)
+                if Self::is_connector_kind(el)
+                    && (self.is_kw_at(1, "then")
+                        || self.is_kw_at(1, "to")
+                        || matches!(self.peek_at(1), Tok::Punct("." | "::"))) => {}
+            // KerML.xtext line 842 `NaryConnectorDeclaration`: `connector c (a, b)`.
+            Tok::Punct("(")
+                if self.kerml && matches!(&el.kind, Kind::Usage(k) if k == "connector") => {}
             _ => return Err(self.err_missing("\";\" or \"{\"")),
         }
         self.scan_targets(el)
+    }
+
+    /// Whether the usage is a connector whose tail names its ends.
+    fn is_connector_kind(el: &Element) -> bool {
+        matches!(
+            &el.kind,
+            Kind::Usage(k) if matches!(
+                k.as_str(),
+                "succession" | "succession flow" | "flow" | "binding" | "message" | "connector"
+                    | "interface" | "connection" | "allocation" | "transition"
+            )
+        )
+    }
+
+    /// Whether `word` opens the tail of `el`: each kind takes the words of
+    /// its own grammar rule, named by its SysML.xtext line.
+    fn tail_opens(&self, el: &Element, word: &str) -> bool {
+        let kind = match &el.kind {
+            Kind::Definition(_) => return false,
+            Kind::Usage(k) => k.as_str(),
+            _ => return TAIL_WORDS.contains(&word),
+        };
+        let prefix = |p: &str| {
+            el.prefixes.iter().any(|q| q == p) || self.statement_word.as_deref() == Some(p)
+        };
+        match kind {
+            // 1062 `ConnectionUsage`: `connect a to b`. 1153 `InterfaceUsage`
+            // also takes the bare `a.p to b.q`.
+            "connection" => word == "connect",
+            "interface" => matches!(word, "connect" | "to"),
+            // 140 `MetadataUsage`: `about` names the annotated elements.
+            "metadata" => word == "about",
+            // 1214 `AllocationUsage`: `allocate a to b`.
+            "allocation" => word == "allocate",
+            // 1018 `BindingConnectorAsUsage`: `bind a = b`.
+            "binding" => matches!(word, "bind" | "of"),
+            // 1283 `FlowDeclaration`, 1249 `MessageDeclaration`: `of P from a to b`,
+            // `a to b`. KerML `flow` and `binding` take `of` too.
+            "flow" | "succession flow" | "message" => matches!(word, "of" | "from" | "to"),
+            // 1031 `SuccessionAsUsage`: `first a then b`. KerML `succession a then b`.
+            "succession" => matches!(word, "first" | "then"),
+            // 1854 `TransitionUsage`: `first a accept s if g do e then b`.
+            "transition" => matches!(word, "first" | "accept" | "if" | "do" | "then"),
+            // 1427 `ActionNode`: the shorthands `send`, `accept`, `assign`,
+            // `if`, `while`, `for`, `loop`, `terminate`.
+            "action" => SHORTHANDS.contains(&word) && word != "until",
+            // 1832 `StateUsageBody`: `parallel` before the body.
+            "state" => word == "parallel",
+            // 2117 `SatisfyRequirementUsage`: `by` names the subject.
+            "requirement" | "" => word == "by" && prefix("satisfy"),
+            // KerML.xtext 836 `BinaryConnectorDeclaration`: `from a to b`.
+            "connector" => matches!(word, "from" | "to"),
+            _ => false,
+        }
     }
 
     /// Consume tokens to the body or the semicolon at depth zero. Qualified
@@ -2060,6 +2281,13 @@ impl Parser {
                 }
                 Tok::Punct("(" | "[" | "{") => {
                     depth = depth.saturating_add(1);
+                    // A group inside a tail counts toward `MAX_DEPTH` too.
+                    if self.depth.saturating_add(depth) > MAX_DEPTH {
+                        return Err(self.err_code(
+                            Code::TooDeep,
+                            format!("nesting is deeper than {MAX_DEPTH} levels"),
+                        ));
+                    }
                     self.bump();
                 }
                 Tok::Punct(")" | "]" | "}") => {
@@ -2348,7 +2576,13 @@ impl Parser {
             if STATEMENT_PREFIXES.contains(&w.as_str()) && self.declaration_follows(1) {
                 let word = w.clone();
                 self.bump();
-                let mut u = self.member(parent_kind)?;
+                let was = self.statement_word.replace(word.clone());
+                let u = self.member(parent_kind);
+                self.statement_word = was;
+                let mut u = u?;
+                if word == "loop" {
+                    self.loop_until(&mut u)?;
+                }
                 u.prefixes.insert(0, word);
                 return Ok(u);
             }
@@ -2366,6 +2600,17 @@ impl Parser {
             }
         }
         match word.as_str() {
+            // SysML.xtext line 55 `Dependency`: `dependency d from a to b`,
+            // the name stands before `from`.
+            "dependency"
+                if self.is_punct("<")
+                    || (matches!(self.peek(), Tok::Ident(_) | Tok::Quoted(_))
+                        && self.is_kw_at(1, "from")) =>
+            {
+                el.name = Some(self.name_with_short()?);
+                el.short_name = self.last_short.take();
+                self.take_name_span(&mut el);
+            }
             // `for x in expr { ... }`: the loop variable is a member.
             "for"
                 if matches!(self.peek(), Tok::Ident(_) | Tok::Quoted(_))
@@ -2388,9 +2633,18 @@ impl Parser {
                 el.members.push(var);
                 el.value = Some(Box::new(self.expr()?));
             }
-            // `while expr { ... }`, `until expr;`: the condition.
-            "while" | "until" if !self.is_punct("{") => {
+            // `while expr { ... }`: the condition.
+            "while" if !self.is_punct("{") => {
                 el.value = Some(Box::new(self.expr()?));
+            }
+            // SysML.xtext line 1620 `WhileLoopNode`: `until` follows a
+            // loop body, see `loop_until`. Alone it is a fault.
+            "until" => {
+                return Err(self.err_at(
+                    Code::UnexpectedToken,
+                    span,
+                    "\"until\" stands without a loop body before it".into(),
+                ));
             }
             // `if expr { ... } else { ... }`, `if expr action a; else action b;`.
             "if" => {
@@ -2455,6 +2709,9 @@ impl Parser {
             parent_kind
         };
         self.body_or_semicolon(&mut el, body_kind)?;
+        if matches!(word.as_str(), "while" | "loop") {
+            self.loop_until(&mut el)?;
+        }
         Ok(el)
     }
 
@@ -2535,16 +2792,38 @@ impl Parser {
 
     fn expr_bp_at_depth(&mut self, min_bp: u8) -> PResult<Expr> {
         let mut lhs = self.unary()?;
+        // KerMLExpressions.xtext line 167 `ClassificationExpression`: one
+        // test or cast, and only an equality or a looser operator after it.
+        let mut classified = false;
+        // Line 245 `RangeExpression`: one `..` per level.
+        let mut ranged = false;
         while let Some((op, lbp, rbp, classify)) = self.infix() {
             if lbp < min_bp {
                 break;
+            }
+            if classified && lbp >= 7 {
+                return Err(self.err_code(
+                    Code::ExpressionSyntax,
+                    format!(
+                        "{} follows a classification test, which allows only \"==\" or a looser operator after it",
+                        self.describe()
+                    ),
+                ));
+            }
+            if ranged && op == ".." {
+                return Err(self.err_code(
+                    Code::ExpressionSyntax,
+                    "a second \"..\" in one range, a range has one".into(),
+                ));
             }
             self.bump();
             if classify {
                 let ty = self.qname()?;
                 lhs = Expr::Classify(op, Some(Box::new(lhs)), ty);
+                classified = true;
                 continue;
             }
+            ranged |= op == "..";
             let rhs = self.expr_bp(rbp)?;
             lhs = Expr::Binary(op, Box::new(lhs), Box::new(rhs));
         }
@@ -2850,7 +3129,25 @@ impl Parser {
         }
         match matching_close(&self.classes, start, o, c) {
             Some(end) => {
+                // Every level inside the group counts toward `MAX_DEPTH`,
+                // as a parsed level would.
+                let mut inner = 0usize;
                 while self.cur.pos < end {
+                    match self.classes.get(self.cur.pos) {
+                        Some(Class::OpenParen | Class::OpenBracket | Class::OpenBrace) => {
+                            inner = inner.saturating_add(1);
+                            if self.depth.saturating_add(inner) > MAX_DEPTH {
+                                return Err(self.err_code(
+                                    Code::TooDeep,
+                                    format!("nesting is deeper than {MAX_DEPTH} levels"),
+                                ));
+                            }
+                        }
+                        Some(Class::CloseParen | Class::CloseBracket | Class::CloseBrace) => {
+                            inner = inner.saturating_sub(1);
+                        }
+                        _ => {}
+                    }
                     self.cur.bump();
                 }
                 self.cur.bump();

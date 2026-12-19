@@ -3,7 +3,7 @@
 //! asserts see real messages.
 #![allow(clippy::unwrap_used, clippy::panic, clippy::missing_panics_doc)]
 
-use scanml::wording::check;
+use scanml::wording::{check, clip_quoted, MAX_QUOTED};
 
 #[test]
 fn lowercase_start_passes_and_capital_start_fails() {
@@ -112,4 +112,52 @@ fn every_stage_builds_messages_on_the_contract() {
         &[("model/m.sysml".into(), "-part gone;".into())],
     );
     assert!(!faults.is_empty());
+}
+
+#[test]
+fn a_quoted_span_past_forty_characters_is_cut_with_dots() {
+    let long = "a".repeat(100);
+    let clipped = clip_quoted(&format!(
+        "expected \";\" after \"{long}\", found \"{long}\""
+    ));
+    let cut = format!("\"{}...\"", "a".repeat(MAX_QUOTED));
+    assert_eq!(clipped, format!("expected \";\" after {cut}, found {cut}"));
+    // At the limit the span stays whole, and text outside quotes is never cut.
+    let edge = "b".repeat(MAX_QUOTED);
+    assert_eq!(
+        clip_quoted(&format!("\"{edge}\" {long}")),
+        format!("\"{edge}\" {long}")
+    );
+    // A backslash at the cut is dropped, so the closing quote stays a quote.
+    let slashed = format!("{}\\\"tail", "c".repeat(MAX_QUOTED - 1));
+    let clipped = clip_quoted(&format!("found \"{slashed}\""));
+    assert_eq!(
+        clipped,
+        format!("found \"{}...\"", "c".repeat(MAX_QUOTED - 1))
+    );
+    assert_eq!(check(&clipped), Ok(()));
+    // A span that never closes stays as it is.
+    assert_eq!(clip_quoted("a \"b"), "a \"b");
+}
+
+#[test]
+fn a_fault_message_quotes_a_long_token_cut() {
+    let long = "x".repeat(1000);
+    let e =
+        scanml::parse_file("l.sysml", &format!("package P {{ part {long} {long} }}")).unwrap_err();
+    assert!(e.message.len() < 200, "{}", e.message);
+    assert!(
+        e.message
+            .contains(&format!("\"{}...\"", "x".repeat(MAX_QUOTED))),
+        "{}",
+        e.message
+    );
+    assert!(
+        !e.message.contains(&"x".repeat(MAX_QUOTED + 1)),
+        "{}",
+        e.message
+    );
+    for h in &e.helps {
+        assert!(h.text.len() < 200, "{}", h.text);
+    }
 }

@@ -130,6 +130,8 @@ pub enum RefRole {
     Redefinition,
     /// `:> f` on a usage, `::>`, `subsets`, `references`.
     Subsetting,
+    /// `=> f`, `crosses`: a cross subsetting on a connector end.
+    Crossing,
     /// The target of `import`.
     Import,
     /// A feature named in a tail, an alias, an `about` or a statement.

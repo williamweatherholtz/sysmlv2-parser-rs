@@ -24,6 +24,24 @@ Every notable change to scanml is recorded here. The form is [Keep a Changelog 1
 - The inherited members of a scope sit in one table per scope, built once and shared along a specialization chain that adds nothing. A lookup no longer walks and memoizes every base below the scope, which stored n squared entries for a chain of n. Measured in release on a chain of ten thousand `part p_i :> p_{i-1}`: 32.4 s before, 0.24 s and 36 MiB after. Five thousand: 7.1 s before, 0.14 s after. A cycle cut now leaves only the frames inside the cycle out of the memo, where before it left out every frame above the cut too. The scopes an import target names are memoized per import. A chain of two thousand `import Q::*` re-exports takes 2.3 s where it took 6.1 s, and its memory stays at 400 MiB: the memo holds one miss per imported package per name, which a re-export chain makes n squared.
 - `Resolver<'m>` borrows the models it is built from. A scope id cannot outlive them.
 
+- Grammar, a panel critique of 2026-12-18 against the pilot grammar at commit `5db2c01`, each rule with a test in `tests/reference.rs` that names its grammar line:
+- `=>` and `crosses` are a cross subsetting, SysML.xtext 419 and KerML.xtext 619. `part x => a.b;` parses, the target carries the new `RefRole::Crossing`, and the resolver checks it as it checks a subsetting target. Before, `=>` was `S001`.
+- A KerML invariant takes `true` or `false` after `inv`, KerML.xtext 981. The word is kept as a prefix.
+- Prefix metadata stands before `package` and after `library`, SysML.xtext 181 to 189: `#M package Q;`, `library #P::M package L;`.
+- An alias may have no name, SysML.xtext 234: `alias for A;`.
+- A dependency takes a name before `from`, SysML.xtext 55: in `dependency d from a to b;` the name is `d`, and it resolves. Before, `d` was a target.
+- A tail word belongs to the kind whose grammar rule has it. `connect` opens the tail of a connection or an interface, `allocate` of an allocation, `bind` of a binding, `of`, `from` and `to` of a flow or a message, `first` and `then` of a succession, `first`, `accept`, `if`, `do` and `then` of a transition, the action shorthands of an action, `parallel` of a state, `by` of a satisfied requirement, `about` of a metadata usage, `from`, `to` and `(` of a KerML connector. Any other word after a usage is `S001`. Before, `part x : A then y;`, `attribute x : A via y;` and `part x : A = 1 = 2;` parsed.
+- A SysML definition takes `:>` or `specializes` only, SysML.xtext 506: `part def A : B;`, `part def C [2];`, `part def C redefines A;` and `part def C = 1;` are `S001`. A KerML classifier keeps its multiplicity, KerML.xtext 467.
+- `typed by` and `specializes` on a usage are KerML, SysML.xtext 395 and 407. A `.sysml` file reports them as `S001` with the SysML word as help. A `.kerml` file keeps them.
+- A package takes no prefix word, SysML.xtext 181: `abstract package P;` is `S002`.
+- A multiplicity comes before `ordered` and `nonunique`, SysML.xtext 370: `part x : A ordered [2];` is `S001`.
+- One classification operator and one `..` per expression level, KerMLExpressions.xtext 167 and 245: `a istype A istype B`, `a as A < 1` and `1..2..3` are `S008`. Before, a classification chained to the left.
+- A name holds ASCII letters, digits and `_`, KerMLExpressions.xtext 559. `part défi;` is `L005`, `"\u{e9}" is not an ASCII letter, a name holds only ASCII letters, digits and "_"`. The release corpus and the sixteen community repositories hold no such letter outside comments and strings. A letter outside ASCII goes in a quoted name.
+- `until` follows a loop body, SysML.xtext 1615: `loop { } until c;` and `while c { } until c;` keep the condition as a member of the loop, and `until c;` alone is `S002`. Before, the condition was a member after the loop and a bare `until` parsed.
+- Every level inside a group the parser skips whole counts toward `MAX_DEPTH`: a multiplicity, a group in a statement tail. Before, 100 000 nested `[` parsed. `tests/robustness.rs` proves the bound for brackets and tail groups.
+- A quoted name or token in a message, a note or a help is cut at `wording::MAX_QUOTED`, 40 characters, with `...` before the closing quote. The constructors of `Diagnostic` apply the cut, so a 100 MB identifier appears as 43 characters, twice, in its `S001` line.
+- The `succession s1 if g then s2;` shape, which no grammar rule has, is `S001`. The guarded form is `succession first s1 if g then s2;`, SysML.xtext 1719 `GuardedSuccession`.
+
 - A source line longer than `render::MAX_LINE`, 100 characters, is shown as a window of 100 around the spans on it, `...` at each cut end, the marks moved with it. A line at the limit is shown whole.
 
 - A byte order mark at the start of a file is dropped before the lexer walks the text. It was `L005 unexpected character "\u{feff}"`. Columns count from the first character of the text, as editors count them.

@@ -10,6 +10,7 @@ Every message and note a `Diagnostic` carries follows one contract. `src/wording
 - No double space, no leading or trailing space.
 - No banned word, matched as a whole word in any case: `illegal`, `invalid`, `the following`, `as shown`, `did you mean`, `please`, `unfortunately`, `scanml`. Text inside double quotes is user text and is exempt.
 - Names and tokens are quoted in double quotes: `"ISQ" has no member "x"`, `expected ";", found "part"`. A number, a file path, a kind word such as `part` and a policy value such as `UpperCamel` stay bare.
+- A quoted span is at most `MAX_QUOTED`, 40 characters. The constructors cut a longer one there and write `...` before the closing quote, so a message never repeats a huge identifier. `clip_quoted` does the cut.
 - The message names the identifier, not the expression around it.
 - Syntax faults take the shape `expected X, found Y`.
 - The message states the problem. It carries no proposal of a fix.

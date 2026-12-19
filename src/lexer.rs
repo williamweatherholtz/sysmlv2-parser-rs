@@ -262,13 +262,35 @@ pub fn lex(src: &str) -> Result<Vec<Token>, LexError> {
             continue;
         }
 
-        if c.is_alphabetic() || c == '_' {
-            let s = cur.take_while(|c| c.is_alphanumeric() || c == '_');
+        // `ID` in KerMLExpressions.xtext: ASCII letters, digits and `_`.
+        // Any other letter belongs in a quoted name.
+        if c.is_ascii_alphabetic() || c == '_' {
+            let s = cur.take_while(|c| c.is_ascii_alphanumeric() || c == '_');
+            if let Some(more) = cur.here().filter(|c| c.is_alphanumeric()) {
+                return Err(LexError {
+                    code: Code::UnexpectedChar,
+                    span: one_char(cur.span()),
+                    message: format!(
+                        "\"{}\" is not an ASCII letter, a name holds only ASCII letters, digits and \"_\"",
+                        more.escape_default()
+                    ),
+                });
+            }
             out.push(Token {
                 tok: Tok::Ident(s),
                 span: cur.since(span),
             });
             continue;
+        }
+        if c.is_alphabetic() {
+            return Err(LexError {
+                code: Code::UnexpectedChar,
+                span: one_char(span),
+                message: format!(
+                    "\"{}\" is not an ASCII letter, a name holds only ASCII letters, digits and \"_\"",
+                    c.escape_default()
+                ),
+            });
         }
 
         if c.is_ascii_digit() {
