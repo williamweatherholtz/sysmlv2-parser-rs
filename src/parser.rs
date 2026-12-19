@@ -1787,11 +1787,22 @@ impl Parser {
             self.peek_at(1),
             Tok::Punct("[" | ":" | ";" | "{" | ":>" | ":>>" | "::>")
         );
+        // `ref VerificationMethod::kind = (...)` in a metadata body: a
+        // qualified name is the redefined feature, not a name. Pilot w3_p4.
+        let metadata_redefinition = parent_kind == Some("metadata usage")
+            && kind.is_empty()
+            && matches!(self.peek(), Tok::Ident(_))
+            && matches!(self.peek_at(1), Tok::Punct("::"));
+        // `action send;` is an unnamed send node with an empty body. Pilot w3_p12.
+        let empty_send = matches!(self.peek(), Tok::Ident(s) if s == "send")
+            && matches!(self.peek_at(1), Tok::Punct(";" | "{"));
         let is_name = match self.peek() {
             Tok::Quoted(_) => true,
+            Tok::Ident(_) if metadata_redefinition => false,
             Tok::Ident(s) => {
                 (!self.is_relation_word(s) && !TAIL_WORDS.contains(&s.as_str()))
                     || (declaration_next
+                        && !empty_send
                         && (SHORTHANDS.contains(&s.as_str())
                             || matches!(
                                 s.as_str(),
@@ -1856,6 +1867,13 @@ impl Parser {
             el.name = Some(self.name_with_short()?);
             el.short_name = self.last_short.take();
             self.take_name_span(el);
+        } else if metadata_redefinition {
+            let name = self.qname()?;
+            el.refs.push(Reference {
+                role: RefRole::Redefinition,
+                name,
+            });
+            el.span = self.since(el.span);
         } else {
             el.span = self.since(el.span);
         }

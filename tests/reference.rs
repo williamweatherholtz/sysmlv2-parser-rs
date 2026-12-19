@@ -222,6 +222,103 @@ fn a_connector_end_has_the_members_of_what_it_connects() {
 }
 
 #[test]
+fn a_bare_connect_has_source_and_target_ends() {
+    // Pilot w3_p5: `connect a.o to b.i { flow ... source.light ... }` has
+    // the ends of the library's binary connection, 0 issues.
+    let src = "package P5 {\n\
+        item def Light;\n\
+        port def LP { out item light : Light; }\n\
+        port def LI { in item light : Light; }\n\
+        part def A { port o : LP; }\n\
+        part def B { port i : LI; }\n\
+        part sys {\n\
+            part a : A;\n\
+            part b : B;\n\
+            connect a.o to b.i {\n\
+                flow of Light from source.light to target.light;\n\
+                flow of Light from source.nope to target.light;\n\
+            }\n\
+        }\n}";
+    assert_eq!(
+        unresolved(&[("w3_p5.sysml", src)]),
+        vec!["\"source\" has no member \"nope\""]
+    );
+}
+
+#[test]
+fn a_qualified_chain_segment_resolves_from_the_scope_of_the_element_before_it() {
+    // Pilot w3_p6 and w3_p11: `flow p.p::d to q.q::e` and
+    // `source.u::p1::c`, 0 issues.
+    let plain = "package P6 {\n\
+        action x {\n\
+            action p { out item d; }\n\
+            action q { in item e; }\n\
+            flow p.p::d to q.q::e;\n\
+            flow p.p::nope to q.q::e;\n\
+        }\n}";
+    assert_eq!(
+        unresolved(&[("w3_p6.sysml", plain)]),
+        vec!["\"p\" has no member \"p::nope\""]
+    );
+    let through_ends = "package P11 {\n\
+        item def Cmd;\n\
+        port def CP { out item c : Cmd; }\n\
+        port def CI { in item c : Cmd; }\n\
+        part sys {\n\
+            part u { port p1 : CP; }\n\
+            part f { port cp : CI; }\n\
+            connect u.p1 to f.cp {\n\
+                flow of Cmd from source.u::p1::c to target.f::cp::c;\n\
+            }\n\
+        }\n}";
+    assert_eq!(
+        unresolved(&[("w3_p11.sysml", through_ends)]),
+        [] as [String; 0]
+    );
+}
+
+#[test]
+fn a_metadata_body_redefines_by_qualified_name() {
+    // Pilot w3_p4: `ref VerificationMethod::kind = (...)` in a metadata
+    // body, 0 issues.
+    let src = "package P4 {\n\
+        private import VerificationCases::*;\n\
+        verification def V {\n\
+            @VerificationMethod {\n\
+                ref VerificationMethod::kind = (VerificationMethodKind::test, VerificationMethodKind::analyze);\n\
+            }\n\
+        }\n}";
+    assert_eq!(parse_error("w3_p4.sysml", src), "");
+    assert_eq!(unresolved(&[("w3_p4.sysml", src)]), [] as [String; 0]);
+}
+
+#[test]
+fn an_empty_send_node_is_not_a_name() {
+    // Pilot w3_p12: `action send;` is an unnamed send node, 0 issues. The
+    // real line in the wild, `action send : SendCommand;`, the pilot refuses.
+    assert_eq!(
+        parse_error(
+            "w3_p12.sysml",
+            "package P { action def A { action send; } }"
+        ),
+        ""
+    );
+    let m = parse_file(
+        "w3_p12.sysml",
+        "package P { action def A { action send; } }",
+    )
+    .unwrap();
+    let node = &m.roots[0].members[0].members[0];
+    assert_eq!(node.name, None);
+    assert_eq!(node.shorthand.as_deref(), Some("send"));
+    assert!(parse_error(
+        "c6.sysml",
+        "package P { action def A { action send : SendCommand; } }"
+    )
+    .contains("keyword"));
+}
+
+#[test]
 fn a_declared_end_binds_in_declaration_order() {
     let src = "package V {\n\
         item def Water;\n\

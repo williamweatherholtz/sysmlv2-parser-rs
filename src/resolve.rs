@@ -266,12 +266,17 @@ impl<'m> Resolver<'m> {
             if self.scopes.get(id).is_none_or(|s| s.ends.is_empty()) {
                 continue;
             }
-            let names = self.end_names(id, 0);
+            let mut names = self.end_names(id, 0);
             let ends = self
                 .scopes
                 .get(id)
                 .map(|s| s.ends.clone())
                 .unwrap_or_default();
+            // A bare `connect a to b { }` is typed by the library's binary
+            // connection, whose ends are `source` and `target`. Pilot w3_p5.
+            if names.is_empty() && ends.len() == 2 {
+                names = vec!["source".to_string(), "target".to_string()];
+            }
             for (name, target) in names.into_iter().zip(ends) {
                 let owned = self
                     .scopes
@@ -456,6 +461,24 @@ impl<'m> Resolver<'m> {
                 );
                 extra_specialization = Some(r.name.clone());
                 r.name.chain.last().or(r.name.parts.last()).cloned()
+            }
+            // `connect a to b { flow source.x to target.y; }`: an unnamed
+            // connector with a body is a scope of its own, so its ends bind
+            // and its body sees them. The name cannot be written in source.
+            (None, Kind::Relationship(k))
+                if el.has_body
+                    && matches!(k.as_str(), "connect" | "bind" | "flow" | "allocate") =>
+            {
+                kind = Kind::Usage(
+                    match k.as_str() {
+                        "connect" => "connection",
+                        "bind" => "binding",
+                        "allocate" => "allocation",
+                        _ => "flow",
+                    }
+                    .into(),
+                );
+                Some(format!("{k}#{}", self.scopes.len()))
             }
             (None, Kind::Relationship(_)) => {
                 for m in &el.members {
@@ -826,11 +849,28 @@ impl<'m> Resolver<'m> {
     fn owned_or_inherited(&self, id: usize, seg: &str) -> Option<usize> {
         // `a.B::c`: a qualified segment descends through its parts.
         let mut parts = seg.split("::");
-        let mut cur = self.lookup_member(id, parts.next()?, Access::Inherit)?;
-        for p in parts {
-            cur = self.lookup_member(cur, p, Access::Inside)?;
+        let first = parts.next()?;
+        if let Some(mut cur) = self.lookup_member(id, first, Access::Inherit) {
+            for p in parts {
+                cur = self.lookup_member(cur, p, Access::Inside)?;
+            }
+            return Some(cur);
         }
-        Some(cur)
+        // `p.p::d`: the qualified segment names the feature from the scope of
+        // the element before it, walking outward as any name does. Pilot w3_p6.
+        if !seg.contains("::") {
+            return None;
+        }
+        let qualified = QName {
+            parts: seg.split("::").map(str::to_string).collect(),
+            chain: Vec::new(),
+            span: Span::point(1, 1),
+        };
+        self.resolve(Some(id), &qualified).filter(|&t| {
+            self.scopes
+                .get(t)
+                .is_some_and(|s| matches!(s.kind, Kind::Usage(_)))
+        })
     }
 
     /// Whether a connector end or statement target names a feature.
