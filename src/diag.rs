@@ -54,6 +54,8 @@ pub enum Rule {
     AppendOnly,
     /// `[content] usages`.
     Usages,
+    /// `[expressions] quantity_kinds`.
+    QuantityKinds,
 }
 
 impl Rule {
@@ -79,6 +81,7 @@ impl Rule {
             Rule::Expressions => "expressions",
             Rule::AppendOnly => "dirs.append_only",
             Rule::Usages => "content.usages",
+            Rule::QuantityKinds => "expressions.quantity_kinds",
         }
     }
 
@@ -102,6 +105,7 @@ impl Rule {
             Rule::Expressions => "R014",
             Rule::AppendOnly => "R015",
             Rule::Usages => "R016",
+            Rule::QuantityKinds => "R017",
         }
     }
 }

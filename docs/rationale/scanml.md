@@ -56,7 +56,15 @@ scanml refuses a model commit that breaks the SysML v2 grammar, its name resolut
 **Sources:** pilot probe `u1.sysml`, 2026-12-19: `attribute m : MassValue = 5[s];` and `attribute x : MassValue = 5[kg] + 2[s];` give no issue, only `attribute z : MassValue = "five";` gives `WARNING 7:5 Bound features should have conforming types`. judgment for "wrong fact".
 **Load-bearing phrase:** the pilot passes it
 **Parents:** claim
-**Status:** proposed, merges into W1.1
+**Status:** accepted, merges into W1.1
+
+```text
+Sounds great. Make rationale tree for this idea before implementation.
+```
+
+```text
+Proceed
+```
 
 ### W4.1 Why does the pilot pass it?
 
@@ -64,7 +72,15 @@ scanml refuses a model commit that breaks the SysML v2 grammar, its name resolut
 **Sources:** SI.sysml lines 23 and 24, `attribute <kg> kilogram : MassUnit`, `attribute <s> second : DurationUnit`. ISQBase.sysml line 66, `attribute def MassValue :> ScalarQuantityValue`, lines 60 and 85 for the unit definitions. Quantities.sysml line 45, `mRef`. judgment for the pilot's reason, read from its silence, not from its source.
 **Load-bearing phrase:** one step further
 **Parents:** W4
-**Status:** proposed
+**Status:** accepted
+
+```text
+Sounds great. Make rationale tree for this idea before implementation.
+```
+
+```text
+Proceed
+```
 
 ### W4.1.1 Why may scanml go one step further than the reference?
 
@@ -72,7 +88,15 @@ scanml refuses a model commit that breaks the SysML v2 grammar, its name resolut
 **Sources:** owner, 2026-12-16: "use standard as much as practicable, with the ability to give certain exception ... means of control". README.md, Policy section, every `[content]` and `[expressions]` key with its proving test. `tests/reference.rs`, each pilot probe repeated. judgment for "every discipline rule".
 **Load-bearing phrase:** off by default
 **Parents:** W4.1
-**Status:** proposed
+**Status:** accepted
+
+```text
+Sounds great. Make rationale tree for this idea before implementation.
+```
+
+```text
+Proceed
+```
 
 ### W4.2 Why quantity kinds first and the dimension algebra later?
 
@@ -80,7 +104,15 @@ scanml refuses a model commit that breaks the SysML v2 grammar, its name resolut
 **Sources:** ISQBase.sysml lines 36 and 37, `QuantityPowerFactor` and `quantityDimension`. logistics-mbse `library/` and `model/` on 2026-12-19, one governance library and one empty decisions package. judgment for the effort order.
 **Load-bearing phrase:** passes `*` and `/` as unknown
 **Parents:** W4
-**Status:** proposed, terminal
+**Status:** accepted, terminal
+
+```text
+Sounds great. Make rationale tree for this idea before implementation.
+```
+
+```text
+Proceed
+```
 
 ### W4.2.1 Why pass unknown instead of refusing it?
 
@@ -88,4 +120,12 @@ scanml refuses a model commit that breaks the SysML v2 grammar, its name resolut
 **Sources:** owner, 2026-12-18: "We don't want to fail arbitrarily. We want to detect lapses in our operational domain and call them out as errors". Rust error-handling research, 2026-12-18, principle "one cause, one diagnostic". judgment for the cost comparison.
 **Load-bearing phrase:** read the gate as noise
 **Parents:** W4.2
-**Status:** proposed, terminal
+**Status:** accepted, terminal
+
+```text
+Sounds great. Make rationale tree for this idea before implementation.
+```
+
+```text
+Proceed
+```

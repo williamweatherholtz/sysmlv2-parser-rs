@@ -171,6 +171,7 @@ What content may put in a value, a constraint, a guard or a bound.
 | `functions` | `[]` | Functions content may invoke, by written or qualified name, in `f(x)` and `x->f`. Empty allows every function. |
 | `max_depth` | `0` | The deepest expression tree allowed. A leaf is depth 1, `a + b` is 2. `0` allows any depth. |
 | `literals_need_units` | `false` | Every numeric literal carries a unit, as `5[kg]`, or sits inside an index `#(1)`. Proof: `a_bare_literal_is_refused`, `a_literal_in_an_index_or_unit_passes`. |
+| `quantity_kinds` | `false` | A value carries the quantity kind of its type, and both sides of `+`, `-` and a comparison carry one kind. The kind of `kg` is `MassUnit`, the definition that types it in the library. The kind of `MassValue` is the type of its `mRef`, `MassUnit`. `attribute m : MassValue = 5[s]` and `5[kg] + 2[s]` are refused. `*`, `/`, a call, a conditional and a redefinition without its own type are unknown and pass. The pilot implementation passes all of these, so this key is stricter than the reference. Proof: `a_value_in_another_quantity_kind_is_refused`, `an_additive_join_of_two_quantity_kinds_is_refused`, `a_comparison_of_two_quantity_kinds_is_refused`, `a_product_of_two_quantity_kinds_passes`, `a_reference_carries_the_kind_of_its_type`, `quantity_kinds_off_passes_every_mix`. |
 
 ### `[names]`
 
@@ -288,7 +289,7 @@ Every fault is one `Diagnostic`: a stable code, a place, a message for people, n
 | `L001` to `L005` | Lexer: an unclosed note, comment, string or quoted name, an unexpected character. | `L003 unclosed string` |
 | `S001` to `S009` | Syntax: an expected token, an unexpected token, a keyword as a name, an import without a visibility word, a metadata body that holds more than redefinitions, a `succession` without `first`, an unclosed block, an expression fault, nesting past the bound. | `S001 expected ";" or "{" after "A", found "part"` |
 | `N001` to `N006` | Names: an unknown namespace, a missing member, an unresolved name, an import that names nothing, a root package that shadows the standard library, a feature reached with `::` that the context cannot access. A member that a visibility word hides is `has no visible member`, with a note at the declaration, `declared private here`. | `N002 "ISQ" has no member "informationEntropy"` |
-| `R001` to `R016` | Policy: one code per rule, in the order of the tables above. | `R003 part "p" carries no type` |
+| `R001` to `R017` | Policy: one code per rule, in the order of the tables above. | `R003 part "p" carries no type` |
 | `X001`, `X002` | Environment: a file that does not read, a policy that does not parse. | |
 
 A place is a span: a start line and column and an end, both from 1, the end one past the last character. A token, a name as written, and the header of an element from its first prefix word through its name each carry their span. A fault marks the smallest span that shows it: a typing fault the type name, an unresolved import the imported path, a policy fault the element name, a missing token the point right after the token it belongs to.

@@ -825,6 +825,11 @@ impl<'m> Resolver<'m> {
             .is_some_and(|p| stdlib::is_standard(p) && !self.roots.contains_key(p))
     }
 
+    /// A member of a scope by name, owned or inherited: public and protected.
+    pub fn member(&self, id: usize, name: &str) -> Option<usize> {
+        self.lookup_member(id, name, Access::Inherit)
+    }
+
     /// The definition that types a scope, resolved from its parent scope.
     pub fn type_of(&self, id: usize) -> Option<usize> {
         let s = self.scopes.get(id)?;

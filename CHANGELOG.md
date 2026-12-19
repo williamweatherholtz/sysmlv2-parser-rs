@@ -4,6 +4,8 @@ Every notable change to scanml is recorded here. The form is [Keep a Changelog 1
 
 ## [Unreleased]
 
+- `[expressions] quantity_kinds`, code `R017`: a value carries the quantity kind of its type, and both sides of `+`, `-` and a comparison carry one kind, read from the library's unit and `mRef` types. The pilot passes `attribute m : MassValue = 5[s]` and `5[kg] + 2[s]`, probe `u1.sysml` on 2026-12-19. `*` and `/` pass as unknown. Rationale: `docs/rationale/scanml.md`, branch W4.
+
 ## [0.4.0] - 2026-12-19
 
 - Four gaps found in a sweep of fifteen more public models, each proved against the pilot and repeated in `tests/reference.rs`. A bare `connect a to b { }` is a scope of its own, and its ends are `source` and `target` from the library's binary connection, so `flow source.x to target.y` in its body resolves. A chain segment that is a qualified name, `p.p::d`, resolves from the scope of the element before it. A metadata body redefines by qualified name: `ref VerificationMethod::kind = (...)`. `action send;` is an unnamed send node with an empty body, not a keyword used as a name.

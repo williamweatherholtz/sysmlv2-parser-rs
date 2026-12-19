@@ -61,6 +61,9 @@ pub fn run(models: &[Model], policy: &Policy) -> Vec<Diagnostic> {
             check_content_element(&ix, policy, m, el, scope, own, &mut faults);
             if let Some(v) = &el.value {
                 check_expression(&ix, &policy.expressions, m, el, scope, v, &mut faults);
+                if policy.expressions.quantity_kinds {
+                    check_quantity_kinds(&ix, m, el, scope, own, v, &mut faults);
+                }
             }
             for (i, c) in policy.coverage.iter().enumerate() {
                 if let (Kind::Usage(_), Some(def), Some(id)) =
@@ -291,6 +294,127 @@ fn bare_literals_top(e: &Expr, out: &mut Vec<String>) {
 fn arg_expr(a: &crate::expr::Arg) -> &Expr {
     match a {
         crate::expr::Arg::Positional(e) | crate::expr::Arg::Named(_, e) => e,
+    }
+}
+
+/// The quantity kind of a unit: the definition that types it, such as
+/// `MassUnit` for `kg`. A general measurement reference is unknown.
+fn unit_kind(ix: &Resolver<'_>, scope: Option<usize>, unit: &QName) -> Option<usize> {
+    let u = ix.feature(scope, unit)?;
+    known_kind(ix, ix.type_of(u)?)
+}
+
+/// The quantity kind of a value type: the definition that types its `mRef`,
+/// such as `MassUnit` for `MassValue`.
+fn value_kind(ix: &Resolver<'_>, def: usize) -> Option<usize> {
+    let m = ix.member(def, "mRef")?;
+    known_kind(ix, ix.type_of(m)?)
+}
+
+/// A unit definition names a kind. The abstract references of the
+/// `MeasurementReferences` library name none.
+fn known_kind(ix: &Resolver<'_>, def: usize) -> Option<usize> {
+    if ix.path_of(def).starts_with("MeasurementReferences::") {
+        None
+    } else {
+        Some(def)
+    }
+}
+
+fn kind_name(ix: &Resolver<'_>, def: usize) -> String {
+    ix.path_of(def)
+        .rsplit("::")
+        .next()
+        .unwrap_or_default()
+        .to_string()
+}
+
+/// The quantity kind an expression carries, with a fault for every `+`, `-`
+/// or comparison whose sides carry two kinds. `*`, `/`, a call and a
+/// conditional are unknown and pass.
+fn expression_kind(
+    ix: &Resolver<'_>,
+    m: &Model,
+    el: &Element,
+    scope: Option<usize>,
+    e: &Expr,
+    faults: &mut Vec<Diagnostic>,
+) -> Option<usize> {
+    match e {
+        Expr::Bracket(l, r) => match (l.as_ref(), r.as_ref()) {
+            (Expr::Int(_) | Expr::Real(_), Expr::Ref(unit)) => unit_kind(ix, scope, unit),
+            _ => None,
+        },
+        Expr::Ref(q) => {
+            let f = ix.feature(scope, q)?;
+            value_kind(ix, ix.type_of(f)?)
+        }
+        Expr::Unary(_, inner) => expression_kind(ix, m, el, scope, inner, faults),
+        Expr::Binary(op, l, r) => {
+            let kl = expression_kind(ix, m, el, scope, l, faults);
+            let kr = expression_kind(ix, m, el, scope, r, faults);
+            let additive = matches!(op.as_str(), "+" | "-");
+            let comparison = matches!(op.as_str(), "==" | "!=" | "<" | "<=" | ">" | ">=");
+            if !additive && !comparison {
+                return None;
+            }
+            if let (Some(a), Some(b)) = (kl, kr) {
+                if a != b {
+                    faults.push(policy_fault(
+                        Rule::QuantityKinds,
+                        m,
+                        el,
+                        format!(
+                            "\"{op}\" joins quantity kind \"{}\" with quantity kind \"{}\"",
+                            kind_name(ix, a),
+                            kind_name(ix, b)
+                        ),
+                        "give both sides one quantity kind, or set expressions.quantity_kinds = false",
+                    ));
+                    return None;
+                }
+            }
+            if additive {
+                kl.or(kr)
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+/// `[expressions] quantity_kinds`: the value of a typed usage carries the
+/// quantity kind of its type, and every `+`, `-` and comparison inside it
+/// joins one kind.
+fn check_quantity_kinds(
+    ix: &Resolver<'_>,
+    m: &Model,
+    el: &Element,
+    scope: Option<usize>,
+    own: Option<usize>,
+    v: &Expr,
+    faults: &mut Vec<Diagnostic>,
+) {
+    let value = expression_kind(ix, m, el, scope, v, faults);
+    let typed = own
+        .and_then(|id| ix.type_of(id))
+        .and_then(|t| value_kind(ix, t));
+    if let (Some(a), Some(b)) = (typed, value) {
+        if a != b {
+            faults.push(policy_fault(
+                Rule::QuantityKinds,
+                m,
+                el,
+                format!(
+                    "value of \"{}\" carries quantity kind \"{}\", its type carries \"{}\"",
+                    el.name.clone().unwrap_or_default(),
+                    kind_name(ix, b),
+                    kind_name(ix, a)
+                ),
+                "write the value in a unit of the type's kind, or set expressions.quantity_kinds = false",
+            ));
+        }
     }
 }
 

@@ -1,6 +1,8 @@
 """Black-box check of every policy switch: each key on refuses a probe, off passes it. Run from anywhere with scanml on PATH."""
-import subprocess, os, shutil, re, sys, json
-ROOT = os.path.dirname(os.path.abspath(__file__))
+import subprocess, os, shutil, re, sys, json, tempfile
+# Cases live in a temporary directory outside any git repository: the gate
+# follows .gitignore in a worktree, so an ignored case folder reads as no file.
+ROOT = tempfile.mkdtemp(prefix="scanml-matrix-")
 LIB = """library package G {
     part def Thing;
     attribute def Mass :> ScalarValues::Real;
@@ -112,6 +114,8 @@ case("R013 statements", B, policy(**{"content.statements": '["satisfy", "then", 
 case("R014 expressions operators", B, policy(**{"expressions.operators": '["+", "%", "["]'}), MODEL % "    attribute m : Mass = 5[SI::kg] % 2[SI::kg];\n", "R014")
 case("R014 expressions max_depth", policy(**{"expressions.max_depth": "1"}), B, MODEL % "    attribute m : Mass = (1[SI::kg] + (2[SI::kg] + 3[SI::kg]));\n", "R014")
 case("R014 expressions functions", policy(**{"expressions.functions": '["RealFunctions::sqrt"]'}), policy(**{"expressions.functions": '["RealFunctions::abs"]'}), MODEL % "    attribute m : Mass = RealFunctions::abs(5[SI::kg]);\n", "R014")
+case("R017 quantity_kinds binding", policy(**{"expressions.quantity_kinds": "true"}), B, MODEL % "    attribute m : ISQ::MassValue = 5[SI::s];\n", "R017")
+case("R017 quantity_kinds join", policy(**{"expressions.quantity_kinds": "true"}), B, MODEL % "    attribute m : ISQ::MassValue = 5[SI::kg] + 2[SI::s];\n", "R017")
 case("R016 usages", policy(**{"content.typed": "false"}), policy(**{"content.typed": "false", "content.usages": '["part", "attribute", "calc", ""]'}), MODEL % "    calc c;\n", "R016")
 case("N003 expressions names", B, policy(**{"expressions.names": "false"}), MODEL % "    attribute m : Mass = nope;\n", "N003")
 case("N002 names redefinitions", B, policy(**{"names.redefinitions": "false"}), MODEL % "    part v : Thing { :>> nope; }\n", "N003")

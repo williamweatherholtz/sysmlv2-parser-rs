@@ -57,6 +57,7 @@ fn every_code() -> Vec<Code> {
         Code::Policy(Rule::Expressions),
         Code::Policy(Rule::AppendOnly),
         Code::Policy(Rule::Usages),
+        Code::Policy(Rule::QuantityKinds),
         Code::Io,
         Code::Config,
     ]

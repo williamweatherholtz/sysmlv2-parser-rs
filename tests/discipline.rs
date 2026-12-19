@@ -864,6 +864,102 @@ fn every_rule_names_a_key_the_policy_file_accepts() {
     }
 }
 
+// ------------------------------------------------------ quantity kinds
+
+const KINDS_POLICY: &str = "[dirs]\ncontent = [\"model\"]\n[expressions]\nquantity_kinds = true\n";
+
+fn kinds(body: &str) -> Vec<String> {
+    run_with(
+        KINDS_POLICY,
+        &[(
+            "model/m.sysml",
+            &format!("package M {{ private import ISQ::*; private import SI::*; {body} }}"),
+        )],
+    )
+}
+
+#[test]
+fn a_value_in_another_quantity_kind_is_refused() {
+    // Pilot u1: `attribute m : MassValue = 5[s];` gives no issue there.
+    let faults = kinds("attribute m : MassValue = 5[s];");
+    assert_eq!(faults.len(), 1, "{faults:?}");
+    assert!(faults[0].contains("R017"), "{faults:?}");
+    assert!(
+        faults[0].contains(
+            "value of \"m\" carries quantity kind \"DurationUnit\", its type carries \"MassUnit\""
+        ),
+        "{faults:?}"
+    );
+    assert_eq!(kinds("attribute m : MassValue = 5[kg];"), [] as [String; 0]);
+    assert_eq!(
+        kinds("attribute m : MassValue = 5[SI::g];"),
+        [] as [String; 0]
+    );
+}
+
+#[test]
+fn an_additive_join_of_two_quantity_kinds_is_refused() {
+    let faults = kinds("attribute x : MassValue = 5[kg] + 2[s];");
+    assert_eq!(faults.len(), 1, "{faults:?}");
+    assert!(
+        faults[0]
+            .contains("\"+\" joins quantity kind \"MassUnit\" with quantity kind \"DurationUnit\""),
+        "{faults:?}"
+    );
+    assert_eq!(
+        kinds("attribute x : MassValue = 5[kg] + 2[kg] - 1[g];"),
+        [] as [String; 0]
+    );
+}
+
+#[test]
+fn a_comparison_of_two_quantity_kinds_is_refused() {
+    let faults =
+        kinds("attribute m : MassValue = 5[kg]; attribute ok : ScalarValues::Boolean = m > 2[s];");
+    assert_eq!(faults.len(), 1, "{faults:?}");
+    assert!(faults[0].contains("\">\" joins"), "{faults:?}");
+    let in_constraint = kinds(
+        "attribute m : MassValue = 5[kg]; requirement r { require constraint { m <= 2[s] } }",
+    );
+    assert!(
+        in_constraint.iter().any(|f| f.contains("\"<=\" joins")),
+        "{in_constraint:?}"
+    );
+}
+
+#[test]
+fn a_product_of_two_quantity_kinds_passes() {
+    // `*` and `/` make a derived kind the check does not compute yet.
+    assert_eq!(
+        kinds("attribute y : MassValue = 5[kg] * 2[s]; attribute z : SpeedValue = 5[m] / 2[s];"),
+        [] as [String; 0]
+    );
+}
+
+#[test]
+fn a_reference_carries_the_kind_of_its_type() {
+    let faults = kinds("attribute a : MassValue = 5[kg]; attribute b : DurationValue = a;");
+    assert_eq!(faults.len(), 1, "{faults:?}");
+    assert!(faults[0].contains("value of \"b\""), "{faults:?}");
+    assert_eq!(
+        kinds("attribute a : MassValue = 5[kg]; attribute b : MassValue = a + 1[kg];"),
+        [] as [String; 0]
+    );
+}
+
+#[test]
+fn quantity_kinds_off_passes_every_mix() {
+    let policy = "[dirs]\ncontent = [\"model\"]\n";
+    let faults = run_with(
+        policy,
+        &[(
+            "model/m.sysml",
+            "package M { private import ISQ::*; private import SI::*; attribute m : MassValue = 5[s] + 2[kg]; }",
+        )],
+    );
+    assert_eq!(faults, [] as [String; 0]);
+}
+
 // ---------------------------------------------------------- append-only
 
 #[test]

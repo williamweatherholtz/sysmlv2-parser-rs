@@ -161,7 +161,7 @@ const fn policy(r: Rule) -> Code {
 
 /// The entries. Each `failing` text was run through the release binary
 /// before it was written down, and the test suite runs it again.
-static ENTRIES: [Explanation; 38] = [
+static ENTRIES: [Explanation; 39] = [
     Explanation {
         code: Code::UnclosedNote,
         title: "a multiline note never closes",
@@ -385,6 +385,14 @@ static ENTRIES: [Explanation; 38] = [
         failing: "package M { attribute mass = 5; }",
         fixed: "package M { attribute mass = 5[SI::kg]; }",
         policy: Some("[dirs]\ncontent = [\"model\"]\n[expressions]\nliterals_need_units = true\n"),
+    },
+    Explanation {
+        code: policy(Rule::QuantityKinds),
+        title: "two quantity kinds in one value",
+        why: "`[expressions] quantity_kinds = true` asks that a value carries the quantity kind of its type, and that both sides of `+`, `-` and a comparison carry one kind. The kind of a unit is the definition that types it in the library, `MassUnit` for `kg`, and the kind of a value type is the type of its `mRef`, `MassUnit` for `MassValue`. A mass bound to seconds is a wrong number in a requirement, and the pilot implementation passes it. `*`, `/`, a call and a conditional are unknown and pass.",
+        failing: "package M { attribute m : ISQ::MassValue = 5[SI::s]; }",
+        fixed: "package M { attribute m : ISQ::MassValue = 5[SI::kg]; }",
+        policy: Some("[dirs]\ncontent = [\"model\"]\n[expressions]\nquantity_kinds = true\n"),
     },
     Explanation {
         code: policy(Rule::Naming),

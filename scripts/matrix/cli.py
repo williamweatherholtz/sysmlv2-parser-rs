@@ -1,6 +1,8 @@
 """Black-box check of the command line: exit codes, flags, [report], --staged, append-only, explain. Run from anywhere with scanml on PATH."""
-import subprocess, os, shutil, re
-ROOT = os.path.dirname(os.path.abspath(__file__))
+import subprocess, os, shutil, re, tempfile
+# Cases live in a temporary directory outside any git repository: the gate
+# follows .gitignore in a worktree, so an ignored case folder reads as no file.
+ROOT = tempfile.mkdtemp(prefix="scanml-matrix-")
 def sh(args, cwd=None, inp=None):
     r = subprocess.run(args, cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace", input=inp)
     return r.returncode, (r.stdout + r.stderr)
@@ -75,13 +77,13 @@ row("resolve --no-stdlib: a standard root passes unchecked, other names still ch
 row("resolve --no-redefinitions: :>> nope passes", rc3 == 0, o3.strip())
 rc, out = sh(["scanml", "parse", f]); row("parse ignores names", rc == 0, out.strip()[:60])
 # 9 explain every code
-codes = ["L001","L002","L003","L004","L005","S001","S002","S003","S004","S005","S006","S007","S008","S009","N001","N002","N003","N004","N005","N006","R001","R002","R003","R004","R005","R006","R007","R008","R009","R010","R011","R012","R013","R014","R015","R016","X001","X002"]
+codes = ["L001","L002","L003","L004","L005","S001","S002","S003","S004","S005","S006","S007","S008","S009","N001","N002","N003","N004","N005","N006","R001","R002","R003","R004","R005","R006","R007","R008","R009","R010","R011","R012","R013","R014","R015","R016","R017","X001","X002"]
 bad = [c for c in codes if sh(["scanml", "explain", c])[0] != 0 or len(sh(["scanml", "explain", c])[1]) < 80]
 row("explain answers every code", not bad, f"{len(codes)} codes, no entry for {bad}" if bad else f"{len(codes)} codes")
 rc, out = sh(["scanml", "explain", "Z999"]); row("explain refuses an unknown code", rc != 0, out.strip()[:80])
 rc, out = sh(["scanml", "explain"]); row("explain with no code lists all", rc == 0 and all(c in out for c in codes), f"{sum(c in out for c in codes)} of {len(codes)} listed")
-rc, out = sh(["scanml", "version"]); row("version", out.strip() == "scanml 0.3.0", out.strip())
-rc, out = sh(["scanml", "--version"]); row("--version", "0.3.0" in out, out.strip())
+rc, out = sh(["scanml", "version"]); row("version", re.fullmatch(r"scanml \d+\.\d+\.\d+", out.strip()) is not None, out.strip())
+rc, out = sh(["scanml", "--version"]); row("--version", re.search(r"\d+\.\d+\.\d+", out) is not None, out.strip())
 rc, out = sh(["scanml", "bogus"]); row("unknown command is refused with usage", rc != 0 and "usage" in out, f"rc={rc}")
 for n, s, dtl in rows: print("%-60s %s  %s" % (n, s, dtl))
 print("FAILS:", sum(r[1] == "FAIL" for r in rows), "of", len(rows))

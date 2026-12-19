@@ -68,6 +68,11 @@ pub struct ExpressionRules {
     /// Every numeric literal in content carries a unit, as `5[kg]`, or is an index.
     #[serde(default)]
     pub literals_need_units: bool,
+    /// Both sides of `+`, `-`, a comparison and a binding carry one quantity
+    /// kind: `5[kg] + 2[s]` and `attribute m : MassValue = 5[s]` are refused.
+    /// `*` and `/` pass as unknown.
+    #[serde(default)]
+    pub quantity_kinds: bool,
 }
 
 impl Default for ExpressionRules {
@@ -78,6 +83,7 @@ impl Default for ExpressionRules {
             functions: vec![],
             max_depth: 0,
             literals_need_units: false,
+            quantity_kinds: false,
         }
     }
 }
