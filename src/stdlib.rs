@@ -4,6 +4,7 @@
 //! its element kinds live in, and transitively the files those import.
 
 use crate::ast::{Element, Model};
+use crate::diag::{Code, Diagnostic};
 use crate::expr::{walk_element, Expr};
 use crate::resolve::implicit_bases_roots;
 use crate::stdlib_files::FILES;
@@ -76,8 +77,13 @@ pub fn roots_needed(models: &[Model]) -> HashSet<String> {
 }
 
 /// Parse the library files the roots need, and transitively the files
-/// those files reference. A file that does not parse is an error.
-pub fn load(needed: &HashSet<String>) -> Result<Vec<Model>, String> {
+/// those files reference.
+///
+/// # Errors
+///
+/// A library file that does not parse is a `Code::Io` diagnostic, with the
+/// parse fault as a note.
+pub fn load(needed: &HashSet<String>) -> Result<Vec<Model>, Box<Diagnostic>> {
     let mut loaded: HashSet<&str> = HashSet::new();
     let mut queue: Vec<String> = needed.iter().map(|n| full_name(n).to_string()).collect();
     let mut models = Vec::new();
@@ -88,8 +94,12 @@ pub fn load(needed: &HashSet<String>) -> Result<Vec<Model>, String> {
         if !loaded.insert(r) {
             continue;
         }
-        let model = crate::parse_file(&format!("stdlib/{path}"), text)
-            .map_err(|e| format!("stdlib/{path}:{e}"))?;
+        let model = crate::parse_file(&format!("stdlib/{path}"), text).map_err(|e| {
+            Box::new(
+                Diagnostic::file(Code::Io, "", "the standard library does not load")
+                    .note_verbatim(format!("stdlib/{path}:{e}")),
+            )
+        })?;
         let mut refs = HashSet::new();
         for el in &model.roots {
             referenced_roots(el, &mut refs);
@@ -110,6 +120,10 @@ pub fn text(path: &str) -> Option<&'static str> {
 }
 
 /// Every library file, parsed.
-pub fn load_all() -> Result<Vec<Model>, String> {
+///
+/// # Errors
+///
+/// As `load`.
+pub fn load_all() -> Result<Vec<Model>, Box<Diagnostic>> {
     load(&FILES.iter().map(|(r, _, _)| (*r).to_string()).collect())
 }

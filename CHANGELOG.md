@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+Every notable change to scanml is recorded here. The form is [Keep a Changelog 1.1](https://keepachangelog.com/en/1.1.0/). Versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+- Release engineering. Every public enum and every public struct of the library is `#[non_exhaustive]`, so a new variant or field is not a breaking change. `Code::id` returns `&'static str`. `lexer::LexError` implements `Display` and `Error`. `gate::staged_sources`, `worktree_sources`, `sources_under`, `Policy::load`, `Policy::parse`, `stdlib::load` and `load_all` return `Box<Diagnostic>` with code `X001` or `X002`, where they returned a `String`. `with_stack` takes a closure that may borrow, on a scoped thread, and runs it on the calling thread when the operating system refuses the thread. `gate::Source` is `Debug` and `Clone`, `Resolver` is `Debug`. Both crates set `publish = false` and `rust-version = "1.94"`, `rust-toolchain.toml` pins 1.99.0, the license is `MIT AND EPL-2.0` for the embedded standard library. Every GitHub action is pinned to a commit, the release workflow attests build provenance, and the README installs by one checked command per platform.
 
 - A source line longer than `render::MAX_LINE`, 100 characters, is shown as a window of 100 around the spans on it, `...` at each cut end, the marks moved with it. A line at the limit is shown whole.
 
@@ -50,7 +54,7 @@
 - Expression tests by construct in `tests/expr.rs`: literals, unary, every precedence level and associativity, classification, references and chains, postfix, invocations, collection operations, bodies, conditionals, sequences, constructors, depth, errors with positions, and every position a value may hold.
 - `all T` takes postfix operators. A parenthesized reference is not invoked. A real literal keeps its exponent spelling.
 
-## 0.2.0
+## [0.2.0] - 2026-12-16
 
 - Expression parser: the KerML expression grammar by precedence climbing, in one pass. Operators, literals with units, feature chains, invocations, collection operations with bodies, conditionals, `new`, indexing, sequences.
 - Every name inside an expression resolves: features in scope, parameters and locals of an enclosing body, standard library elements.
@@ -61,7 +65,7 @@
 - Performance harness under `perf/`.
 - CI tests on Linux and Windows. The release builds macOS without a test run, and a macOS runner that never starts does not hold the release.
 
-## 0.1.0
+## [0.1.0] - 2026-12-16
 
 First release.
 
@@ -72,3 +76,7 @@ First release.
 - Strict lints: no indexing, no unchecked arithmetic, no `unwrap`, no `panic`.
 - Feature paths such as `car.engine.port` resolve through types and inheritance. Every end of a connection, interface, allocation, binding, flow or succession must resolve.
 - `scanml parse`, `scanml check [--staged]`, `scanml version`.
+
+[Unreleased]: https://github.com/williamweatherholtz/sysmlv2-parser-rs/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/williamweatherholtz/sysmlv2-parser-rs/compare/v0.1.0...v0.2.0
+[0.1.0]: https://github.com/williamweatherholtz/sysmlv2-parser-rs/releases/tag/v0.1.0

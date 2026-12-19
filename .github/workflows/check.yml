@@ -5,18 +5,22 @@ on:
   pull_request:
   workflow_call:
 
+permissions:
+  contents: read
+
 jobs:
   lint:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
+          toolchain: stable
           components: clippy, rustfmt
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - run: cargo fmt --all --check
       # The deny set lives in Cargo.toml [lints]. Pedantic stays a warning.
-      - run: cargo clippy --all-targets
+      - run: cargo clippy --all-targets --locked
 
   test:
     strategy:
@@ -26,17 +30,19 @@ jobs:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - run: sh scripts/corpus.sh
-      - run: cargo test --release
+      - run: cargo test --release --locked
 
   verify:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - run: rustup toolchain install 1.100.1 --profile minimal
       - run: |
           gh release download release/0.2026.12.13.c2ee748 --repo verus-lang/verus --pattern "*x86-linux.zip"
@@ -44,4 +50,5 @@ jobs:
           echo "$PWD/verus-x86-linux" >> "$GITHUB_PATH"
         env:
           GH_TOKEN: ${{ github.token }}
-      - run: cargo verus verify -p scanml-verified
+      # The toolchain file names the stable toolchain. Verus needs 1.100.1, so cargo runs through it here.
+      - run: cargo +1.100.1 verus verify -p scanml-verified

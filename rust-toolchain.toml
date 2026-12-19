@@ -1,0 +1,5 @@
+# The toolchain every local build and the check and release workflows use.
+# The verify workflow installs 1.100.1 for Verus and runs cargo through it.
+[toolchain]
+channel = "1.99.0"
+components = ["clippy", "rustfmt"]

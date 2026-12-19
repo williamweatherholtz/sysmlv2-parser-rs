@@ -2,7 +2,11 @@
 name = "scanml-verified"
 version = "0.1.0"
 edition = "2021"
+rust-version = "1.94"
 description = "The verified scanning kernel of scanml: token cursor and balanced-bracket matching, proved with Verus"
+# Depends on git crates, which crates.io refuses.
+publish = false
+repository = "https://github.com/williamweatherholtz/sysmlv2-parser-rs"
 license = "MIT"
 
 [dependencies]

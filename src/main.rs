@@ -125,6 +125,7 @@ fn print_tree(e: &Element, depth: usize) {
             }
         }
         Kind::Relationship(k) => format!("[{k}]"),
+        other => format!("{other:?}"),
     };
     let refs: Vec<String> = e
         .refs
@@ -174,15 +175,7 @@ fn check(args: &[String]) -> ExitCode {
     let policy = match gate::Policy::load(&policy_path) {
         Ok(p) => p,
         Err(e) => {
-            eprintln!(
-                "{}",
-                Diagnostic::file(
-                    Code::Config,
-                    "",
-                    format!("policy \"{}\" does not load", policy_path.display())
-                )
-                .note_verbatim(e)
-            );
+            eprintln!("{e}");
             hint();
             return ExitCode::from(2);
         }
@@ -216,11 +209,7 @@ fn check(args: &[String]) -> ExitCode {
     let sources = match sources {
         Ok(s) => s,
         Err(e) => {
-            eprintln!(
-                "{}",
-                Diagnostic::file(Code::Io, "", "the sources under the root do not read")
-                    .note_verbatim(e)
-            );
+            eprintln!("{e}");
             hint();
             return ExitCode::from(2);
         }
@@ -295,11 +284,7 @@ fn resolve(args: &[String]) -> ExitCode {
     let sources = match gate::sources_under(&root, &paths) {
         Ok(s) => s,
         Err(e) => {
-            eprintln!(
-                "{}",
-                Diagnostic::file(Code::Io, "", "the sources under the root do not read")
-                    .note_verbatim(e)
-            );
+            eprintln!("{e}");
             hint();
             return ExitCode::from(2);
         }
@@ -322,11 +307,7 @@ fn resolve(args: &[String]) -> ExitCode {
         match scanml::stdlib::load(&scanml::stdlib::roots_needed(&models)) {
             Ok(lib) => models.extend(lib),
             Err(e) => {
-                eprintln!(
-                    "{}",
-                    Diagnostic::file(Code::Io, "", "the standard library does not load")
-                        .note_verbatim(e)
-                );
+                eprintln!("{e}");
                 hint();
                 return ExitCode::from(2);
             }
@@ -359,7 +340,7 @@ fn resolve(args: &[String]) -> ExitCode {
 
 /// `N fault(s): 3 N001, 1 S007`, codes in the order first seen.
 fn summary(faults: &[Diagnostic]) -> String {
-    let mut counts: Vec<(String, usize)> = Vec::new();
+    let mut counts: Vec<(&str, usize)> = Vec::new();
     for f in faults {
         let id = f.code.id();
         match counts.iter_mut().find(|(c, _)| *c == id) {

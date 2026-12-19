@@ -51,6 +51,21 @@ pub struct LexError {
     pub message: String,
 }
 
+impl std::fmt::Display for LexError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{}:{}: [{}] {}",
+            self.span.line,
+            self.span.col,
+            self.code.id(),
+            self.message
+        )
+    }
+}
+
+impl std::error::Error for LexError {}
+
 const PUNCT: &[&str] = &[
     "===", "!==", "::>", ":>>", "::", ":>", ":=", "->", "=>", "==", "!=", "<=", ">=", "..", "**",
     "&&", "||", "@@", "??", ".?", "{", "}", "(", ")", "[", "]", ";", ",", ":", "=", "<", ">", "+",

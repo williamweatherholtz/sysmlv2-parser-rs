@@ -7,6 +7,7 @@ use crate::ast::{Element, QName};
 
 /// A parsed expression.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub enum Expr {
     /// `null` or `()`.
     Null,

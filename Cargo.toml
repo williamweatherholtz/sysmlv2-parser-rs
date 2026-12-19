@@ -5,8 +5,16 @@ members = [".", "verified"]
 name = "scanml"
 version = "0.2.0"
 edition = "2021"
+rust-version = "1.94"
 description = "scanml: a SysML v2 textual-notation parser, name resolver and model gate"
-license = "MIT"
+# The verified kernel depends on git crates, which crates.io refuses.
+publish = false
+repository = "https://github.com/williamweatherholtz/sysmlv2-parser-rs"
+readme = "README.md"
+keywords = ["sysml", "sysmlv2", "parser", "mbse", "lint"]
+categories = ["parser-implementations", "development-tools", "command-line-utilities"]
+# The crate is MIT. The embedded standard library under stdlib/ is EPL-2.0.
+license = "MIT AND EPL-2.0"
 
 [[bin]]
 name = "scanml"

@@ -630,6 +630,15 @@ pub fn parse_file(path: &str, src: &str) -> PResult<Model> {
 /// the end of the member, at its `;` or its matching `}`, and goes on. The
 /// model holds every member that parsed. A fault in the character stream,
 /// such as a string that never closes, ends the file.
+///
+/// ```
+/// use scanml::parse_file_all;
+///
+/// let (model, faults) = parse_file_all("p.sysml", "package P { part p }");
+/// assert_eq!(model.roots.len(), 1);
+/// assert_eq!(faults.len(), 1);
+/// assert_eq!(faults[0].code.id(), "S001");
+/// ```
 #[must_use]
 pub fn parse_file_all(path: &str, src: &str) -> (Model, Vec<Diagnostic>) {
     parse_with(path, src, true)

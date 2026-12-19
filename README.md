@@ -6,7 +6,49 @@ Parse, resolve and gate SysML v2 models kept as text in git.
 
 ## Install
 
-Download the archive for your platform from the [releases page](https://github.com/williamweatherholtz/sysmlv2-parser-rs/releases), check it against `SHA256SUMS`, and put `scanml` on your PATH. Or build from source with a stable Rust toolchain:
+Each command fetches the latest release archive for its platform from the [releases page](https://github.com/williamweatherholtz/sysmlv2-parser-rs/releases), checks it against `SHA256SUMS`, and unpacks `scanml`. Put the binary on your PATH.
+
+Linux:
+
+```sh
+repo=williamweatherholtz/sysmlv2-parser-rs
+tag=$(curl -fsSL "https://api.github.com/repos/$repo/releases/latest" | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p')
+name="scanml-$tag-x86_64-unknown-linux-gnu"
+curl -fsSLO "https://github.com/$repo/releases/download/$tag/$name.tar.gz"
+curl -fsSLO "https://github.com/$repo/releases/download/$tag/SHA256SUMS"
+sha256sum --check --ignore-missing SHA256SUMS
+tar xzf "$name.tar.gz" && sudo install "$name/scanml" /usr/local/bin/scanml
+```
+
+macOS, Apple silicon:
+
+```sh
+repo=williamweatherholtz/sysmlv2-parser-rs
+tag=$(curl -fsSL "https://api.github.com/repos/$repo/releases/latest" | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p')
+name="scanml-$tag-aarch64-apple-darwin"
+curl -fsSLO "https://github.com/$repo/releases/download/$tag/$name.tar.gz"
+curl -fsSLO "https://github.com/$repo/releases/download/$tag/SHA256SUMS"
+shasum -a 256 --check --ignore-missing SHA256SUMS
+tar xzf "$name.tar.gz" && sudo install "$name/scanml" /usr/local/bin/scanml
+```
+
+Windows, PowerShell:
+
+```powershell
+$repo = "williamweatherholtz/sysmlv2-parser-rs"
+$tag = ((Invoke-WebRequest "https://api.github.com/repos/$repo/releases/latest").Content | ConvertFrom-Json).tag_name
+$name = "scanml-$tag-x86_64-pc-windows-msvc"
+Invoke-WebRequest "https://github.com/$repo/releases/download/$tag/$name.zip" -OutFile "$name.zip"
+Invoke-WebRequest "https://github.com/$repo/releases/download/$tag/SHA256SUMS" -OutFile SHA256SUMS
+$want = (Select-String -Path SHA256SUMS -Pattern "$name.zip").Line.Split(" ")[0]
+$have = (Get-FileHash "$name.zip" -Algorithm SHA256).Hash.ToLower()
+if ($want -ne $have) { throw "SHA256 of $name.zip does not match SHA256SUMS" }
+Expand-Archive "$name.zip" -DestinationPath .
+```
+
+Every release carries a build provenance attestation. `gh attestation verify <archive> --repo williamweatherholtz/sysmlv2-parser-rs` checks it.
+
+Or build from source with a stable Rust toolchain:
 
 ```sh
 cargo install --path .

@@ -67,7 +67,7 @@ fn every_code_has_an_explanation_and_no_explanation_names_an_unknown_code() {
     let codes = every_code();
     for c in &codes {
         let id = c.id();
-        let e = explain(&id).unwrap_or_else(|| panic!("no explanation for {id}"));
+        let e = explain(id).unwrap_or_else(|| panic!("no explanation for {id}"));
         assert_eq!(e.code, *c, "{id}");
     }
     let mut seen = Vec::new();
@@ -111,7 +111,7 @@ fn titles_and_reasons_follow_the_wording_rules() {
 
 /// The codes of a diagnostic list, as ids.
 fn ids(diags: &[scanml::Diagnostic]) -> Vec<String> {
-    diags.iter().map(|d| d.code.id()).collect()
+    diags.iter().map(|d| d.code.id().to_string()).collect()
 }
 
 /// The codes in the output of the binary: every `[X123]` in the text.
@@ -172,7 +172,7 @@ fn parse(text: &'static str) -> Vec<String> {
 fn resolve(text: &str) -> Vec<String> {
     let model = match scanml::parse_file("t.sysml", text) {
         Ok(m) => m,
-        Err(e) => return vec![e.code.id()],
+        Err(e) => return vec![e.code.id().to_string()],
     };
     let mut models = vec![model];
     let lib = scanml::stdlib::load(&scanml::stdlib::roots_needed(&models)).expect("stdlib");
@@ -243,7 +243,7 @@ fn run(e: &Explanation) -> (Vec<String>, Vec<String>) {
             (append_only(p, e.failing), append_only(p, e.fixed))
         }
         Stage::Io => {
-            let dir = TempDir::new(&id);
+            let dir = TempDir::new(id);
             assert!(!dir.path().join(e.failing).exists());
             let (code, text) = binary(dir.path(), &["parse", e.failing]);
             assert_ne!(code, 0, "{text}");
@@ -253,7 +253,7 @@ fn run(e: &Explanation) -> (Vec<String>, Vec<String>) {
             (ids_in(&text), ids_in(&fixed))
         }
         Stage::Config => {
-            let dir = TempDir::new(&id);
+            let dir = TempDir::new(id);
             dir.write("scanml.toml", e.failing);
             std::fs::create_dir_all(dir.path().join("model")).unwrap();
             let (code, text) = binary(dir.path(), &["check", "--root", "."]);
@@ -263,6 +263,7 @@ fn run(e: &Explanation) -> (Vec<String>, Vec<String>) {
             assert_eq!(code, 0, "{fixed}");
             (ids_in(&text), ids_in(&fixed))
         }
+        other => panic!("no runner for stage {other:?}"),
     }
 }
 
@@ -273,7 +274,7 @@ fn every_failing_example_produces_exactly_its_code() {
         let (failing, _) = run(e);
         assert_eq!(
             failing,
-            vec![id.clone()],
+            vec![id.to_string()],
             "{id} failing example: {failing:?}"
         );
     }

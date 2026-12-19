@@ -16,6 +16,7 @@ use std::path::Path;
 use std::process::Command;
 
 /// One file to check.
+#[derive(Debug, Clone)]
 pub struct Source {
     /// Path relative to the repository root, with `/` separators.
     pub path: String,
@@ -26,8 +27,26 @@ pub struct Source {
 use crate::checks;
 pub use crate::policy::Policy;
 
+/// A read that failed, as a `Code::Io` diagnostic with the text of git or
+/// of the operating system as a note. Boxed, as `parser::ParseError` is,
+/// so the `Err` arm stays one word wide.
+fn unread(text: String) -> Box<Diagnostic> {
+    Box::new(
+        Diagnostic::file(Code::Io, "", "the sources under the root do not read")
+            .note_verbatim(text),
+    )
+}
+
 /// `.sysml` files under `dirs` from the git index (staged content).
-pub fn staged_sources(root: &Path, dirs: &[String]) -> Result<Vec<Source>, String> {
+///
+/// # Errors
+///
+/// A git command that fails is a `Code::Io` diagnostic.
+pub fn staged_sources(root: &Path, dirs: &[String]) -> Result<Vec<Source>, Box<Diagnostic>> {
+    staged(root, dirs).map_err(unread)
+}
+
+fn staged(root: &Path, dirs: &[String]) -> Result<Vec<Source>, String> {
     let mut args = vec!["ls-files", "--"];
     args.extend(dirs.iter().map(String::as_str));
     let out = git(root, &args)?;
@@ -47,10 +66,14 @@ pub fn staged_sources(root: &Path, dirs: &[String]) -> Result<Vec<Source>, Strin
 }
 
 /// `.sysml` files under `dirs` from the working tree.
-pub fn worktree_sources(root: &Path, dirs: &[String]) -> Result<Vec<Source>, String> {
+///
+/// # Errors
+///
+/// A file that does not read is a `Code::Io` diagnostic.
+pub fn worktree_sources(root: &Path, dirs: &[String]) -> Result<Vec<Source>, Box<Diagnostic>> {
     let mut sources = Vec::new();
     for dir in dirs {
-        collect(&root.join(dir), root, &mut sources)?;
+        collect(&root.join(dir), root, &mut sources).map_err(unread)?;
     }
     sources.sort_by(|a, b| a.path.cmp(&b.path));
     Ok(sources)
@@ -58,14 +81,19 @@ pub fn worktree_sources(root: &Path, dirs: &[String]) -> Result<Vec<Source>, Str
 
 /// Every `.sysml` and `.kerml` file under each path, a file or a directory,
 /// with paths relative to `root`.
-pub fn sources_under(root: &Path, paths: &[String]) -> Result<Vec<Source>, String> {
+///
+/// # Errors
+///
+/// A file that does not read is a `Code::Io` diagnostic.
+pub fn sources_under(root: &Path, paths: &[String]) -> Result<Vec<Source>, Box<Diagnostic>> {
     let mut sources = Vec::new();
     for p in paths {
         let p = root.join(p);
         if p.is_dir() {
-            collect_ext(&p, root, &["sysml", "kerml"], &mut sources)?;
+            collect_ext(&p, root, &["sysml", "kerml"], &mut sources).map_err(unread)?;
         } else {
-            let text = std::fs::read_to_string(&p).map_err(|e| format!("{}: {e}", p.display()))?;
+            let text =
+                std::fs::read_to_string(&p).map_err(|e| unread(format!("{}: {e}", p.display())))?;
             sources.push(Source {
                 path: relative(&p, root),
                 text,
@@ -139,6 +167,20 @@ pub fn git(root: &Path, args: &[&str]) -> Result<String, String> {
 /// diff. The standard library packages the sources name are loaded from the
 /// embedded copy, so a name such as `ScalarValues::Real` resolves for real.
 /// Returns the fault lines.
+///
+/// ```
+/// use scanml::gate::{self, Policy, Source};
+///
+/// let policy = Policy::parse("[dirs]\ncontent = [\"model\"]\n")?;
+/// let source = Source {
+///     path: "model/car.sysml".into(),
+///     text: "package Car { part def Wheel; }".into(),
+/// };
+/// let faults = gate::run(&[source], &policy, &[]);
+/// assert_eq!(faults.len(), 1);
+/// assert_eq!(faults[0].code.id(), "R001");
+/// # Ok::<(), Box<scanml::Diagnostic>>(())
+/// ```
 #[must_use]
 pub fn run(
     sources: &[Source],
@@ -170,12 +212,7 @@ pub fn run(
     let n = models.len();
     match stdlib::load(&stdlib::roots_needed(&models)) {
         Ok(lib) => models.extend(lib),
-        Err(e) => {
-            return vec![
-                Diagnostic::file(Code::Io, "", "the standard library does not load")
-                    .note_verbatim(e),
-            ];
-        }
+        Err(e) => return vec![*e],
     }
     faults.extend(resolve::check_names_with(
         &models,

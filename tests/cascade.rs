@@ -32,7 +32,7 @@ fn resolve(files: &[(&str, &str)]) -> Vec<Diagnostic> {
 }
 
 fn codes(out: &[Diagnostic]) -> Vec<String> {
-    out.iter().map(|d| d.code.id()).collect()
+    out.iter().map(|d| d.code.id().to_string()).collect()
 }
 
 #[test]

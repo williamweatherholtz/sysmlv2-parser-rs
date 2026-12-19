@@ -50,6 +50,7 @@ fn sx(e: &Expr) -> String {
             let items: Vec<String> = items.iter().map(sx).collect();
             format!("(seq {})", items.join(" "))
         }
+        other => format!("{other:?}"),
     }
 }
 

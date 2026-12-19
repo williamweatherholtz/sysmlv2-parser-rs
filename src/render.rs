@@ -29,6 +29,17 @@ struct Label<'a> {
 
 /// Render `d` with excerpts of its sources. `source` gives the text of a
 /// file by the path the diagnostic names, or `None` when it cannot.
+///
+/// ```
+/// use scanml::{parse_file_all, render};
+///
+/// let text = "package P { part p }";
+/// let (_, faults) = parse_file_all("p.sysml", text);
+/// let shown = render(&faults[0], |path| (path == "p.sysml").then(|| text.to_string()));
+/// assert!(shown.starts_with(&faults[0].headline()));
+/// assert!(shown.contains("[S001]"));
+/// assert!(shown.contains("package P { part p }"));
+/// ```
 pub fn render(d: &Diagnostic, source: impl Fn(&str) -> Option<String>) -> String {
     let mut out = d.headline();
     let mut labels: Vec<Label<'_>> = Vec::new();

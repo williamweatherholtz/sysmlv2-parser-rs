@@ -19,6 +19,7 @@ use std::fmt;
 
 /// The policy rule a fault belongs to. The name is the policy key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum Rule {
     /// `[dirs]`: a library directory holds library packages, a content
     /// directory holds packages without definitions.
@@ -79,24 +80,26 @@ impl Rule {
         }
     }
 
-    fn number(self) -> u16 {
+    /// The stable id of the policy code, such as `R001`.
+    #[must_use]
+    pub fn id(self) -> &'static str {
         match self {
-            Rule::Homes => 1,
-            Rule::RootNames => 2,
-            Rule::Typed => 3,
-            Rule::TypedByLibrary => 4,
-            Rule::Owned => 5,
-            Rule::LibraryImports => 6,
-            Rule::RequirementsConstrained => 7,
-            Rule::LiteralsNeedUnits => 8,
-            Rule::Naming => 9,
-            Rule::Coverage => 10,
-            Rule::Connections => 11,
-            Rule::Metadata => 12,
-            Rule::Statements => 13,
-            Rule::Expressions => 14,
-            Rule::AppendOnly => 15,
-            Rule::Usages => 16,
+            Rule::Homes => "R001",
+            Rule::RootNames => "R002",
+            Rule::Typed => "R003",
+            Rule::TypedByLibrary => "R004",
+            Rule::Owned => "R005",
+            Rule::LibraryImports => "R006",
+            Rule::RequirementsConstrained => "R007",
+            Rule::LiteralsNeedUnits => "R008",
+            Rule::Naming => "R009",
+            Rule::Coverage => "R010",
+            Rule::Connections => "R011",
+            Rule::Metadata => "R012",
+            Rule::Statements => "R013",
+            Rule::Expressions => "R014",
+            Rule::AppendOnly => "R015",
+            Rule::Usages => "R016",
         }
     }
 }
@@ -104,6 +107,7 @@ impl Rule {
 /// The class of a fault. `L` is the character stream, `S` the syntax, `N`
 /// the names, `R` a policy rule, `X` the environment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum Code {
     /// `//* ... *//` never closes.
     UnclosedNote,
@@ -161,37 +165,38 @@ pub enum Code {
 impl Code {
     /// The stable id, such as `S101`.
     #[must_use]
-    pub fn id(self) -> String {
+    pub fn id(self) -> &'static str {
         match self {
-            Code::UnclosedNote => "L001".into(),
-            Code::UnclosedComment => "L002".into(),
-            Code::UnclosedString => "L003".into(),
-            Code::UnclosedQuotedName => "L004".into(),
-            Code::UnexpectedChar => "L005".into(),
-            Code::ExpectedToken => "S001".into(),
-            Code::UnexpectedToken => "S002".into(),
-            Code::KeywordAsName => "S003".into(),
-            Code::ImportNeedsVisibility => "S004".into(),
-            Code::MetadataBodyRedefinesOnly => "S005".into(),
-            Code::SuccessionNeedsFirst => "S006".into(),
-            Code::UnclosedBlock => "S007".into(),
-            Code::ExpressionSyntax => "S008".into(),
-            Code::TooDeep => "S009".into(),
-            Code::UnknownNamespace => "N001".into(),
-            Code::NoSuchMember => "N002".into(),
-            Code::UnresolvedName => "N003".into(),
-            Code::UnresolvedImport => "N004".into(),
-            Code::RootShadowsStandard => "N005".into(),
-            Code::NotAccessible => "N006".into(),
-            Code::Policy(r) => format!("R{:03}", r.number()),
-            Code::Io => "X001".into(),
-            Code::Config => "X002".into(),
+            Code::UnclosedNote => "L001",
+            Code::UnclosedComment => "L002",
+            Code::UnclosedString => "L003",
+            Code::UnclosedQuotedName => "L004",
+            Code::UnexpectedChar => "L005",
+            Code::ExpectedToken => "S001",
+            Code::UnexpectedToken => "S002",
+            Code::KeywordAsName => "S003",
+            Code::ImportNeedsVisibility => "S004",
+            Code::MetadataBodyRedefinesOnly => "S005",
+            Code::SuccessionNeedsFirst => "S006",
+            Code::UnclosedBlock => "S007",
+            Code::ExpressionSyntax => "S008",
+            Code::TooDeep => "S009",
+            Code::UnknownNamespace => "N001",
+            Code::NoSuchMember => "N002",
+            Code::UnresolvedName => "N003",
+            Code::UnresolvedImport => "N004",
+            Code::RootShadowsStandard => "N005",
+            Code::NotAccessible => "N006",
+            Code::Policy(r) => r.id(),
+            Code::Io => "X001",
+            Code::Config => "X002",
         }
     }
 }
 
 /// A place and a line of text that explains a diagnostic.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Note {
     /// The file.
     pub path: String,
@@ -203,6 +208,7 @@ pub struct Note {
 
 /// How far a tool may trust a replacement, after the rustc convention.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Applicability {
     /// A tool may apply the replacement without review.
     MachineApplicable,
@@ -218,6 +224,7 @@ pub enum Applicability {
 /// A fix for a diagnostic: a place, a line of text, and sometimes the text
 /// that belongs at the place.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Help {
     /// The file. Empty when the help has no place.
     pub path: String,
@@ -234,6 +241,7 @@ pub struct Help {
 
 /// One fault.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Diagnostic {
     /// The class of fault.
     pub code: Code,
@@ -489,6 +497,7 @@ mod tests {
             Code::SuccessionNeedsFirst,
             Code::UnclosedBlock,
             Code::ExpressionSyntax,
+            Code::TooDeep,
             Code::UnknownNamespace,
             Code::NoSuchMember,
             Code::UnresolvedName,
@@ -500,7 +509,7 @@ mod tests {
             Code::Io,
             Code::Config,
         ];
-        let mut ids: Vec<String> = codes.iter().map(|c| c.id()).collect();
+        let mut ids: Vec<&str> = codes.iter().map(|c| c.id()).collect();
         ids.sort();
         ids.dedup();
         assert_eq!(ids.len(), codes.len());

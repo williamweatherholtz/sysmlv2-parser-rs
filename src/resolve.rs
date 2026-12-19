@@ -61,6 +61,7 @@ enum MissRole {
 
 /// One import of a scope: the target as written, the scope suffix (``, `*`,
 /// `**` or `alias:<name>`), and whether it is public, so re-exported.
+#[derive(Debug)]
 struct Import {
     target: Vec<String>,
     scope: String,
@@ -70,6 +71,7 @@ struct Import {
 }
 
 /// A named scope: a package, definition or usage.
+#[derive(Debug)]
 struct Scope {
     path: Vec<String>,
     kind: Kind,
@@ -97,6 +99,11 @@ struct Scope {
 }
 
 /// The symbol table of a set of models.
+///
+/// A `Resolver` is for one thread. Its memo tables are `RefCell`s, so it
+/// is not `Sync`. Build one per thread, or run the lookups on the thread
+/// that built it.
+#[derive(Debug)]
 pub struct Resolver {
     scopes: Vec<Scope>,
     by_path: HashMap<Vec<String>, usize>,
@@ -1364,6 +1371,17 @@ fn visit_element<'a>(
 /// redefinition or subsetting reference is not checked: its target may be
 /// inherited, and when the parent is in scope the reference is right by
 /// construction.
+///
+/// ```
+/// use scanml::{parse_file, resolve};
+///
+/// let lib = parse_file("lib.sysml", "library package L { part def P; }")?;
+/// let car = parse_file("car.sysml", "package Car { part p : L::P; part q : L::Q; }")?;
+/// let faults = resolve::check(&[lib, car]);
+/// assert_eq!(faults.len(), 1);
+/// assert_eq!(faults[0].code.id(), "N002");
+/// # Ok::<(), scanml::parser::ParseError>(())
+/// ```
 #[must_use]
 pub fn check(models: &[Model]) -> Vec<Unresolved> {
     check_scoped(models, models.len())

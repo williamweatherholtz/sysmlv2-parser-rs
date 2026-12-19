@@ -9,6 +9,7 @@ use crate::expr::Expr;
 /// `end_line`. A point has its end equal to its start. A tab counts as one
 /// column.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Span {
     /// Line of the start, from 1.
     pub line: usize,
@@ -94,6 +95,7 @@ impl QName {
 
 /// What an element is.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Kind {
     /// `package`.
     Package,
@@ -145,6 +147,7 @@ pub struct Reference {
 
 /// One node of the tree.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct Element {
     /// What the element is.
     pub kind: Kind,

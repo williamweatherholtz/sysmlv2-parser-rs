@@ -32,6 +32,7 @@ pub struct Explanation {
 
 /// The stage that produces a code, which says how to run an example.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Stage {
     /// The parser alone: `scanml parse <file>`.
     Parse,

@@ -5,10 +5,12 @@
 //! The policy is a TOML file. Every list is an allow-list: an empty or
 //! absent list permits everything of that sort.
 
+use crate::diag::{Code, Diagnostic};
 use serde::Deserialize;
 
 /// The whole policy file.
 #[derive(Debug, Clone, Default, Deserialize)]
+#[non_exhaustive]
 #[serde(deny_unknown_fields)]
 pub struct Policy {
     /// Which directories hold what.
@@ -46,6 +48,7 @@ pub struct Policy {
 
 /// Rules over expressions in content.
 #[derive(Debug, Clone, Deserialize)]
+#[non_exhaustive]
 #[serde(deny_unknown_fields)]
 pub struct ExpressionRules {
     /// Every name inside an expression must resolve to a declared feature,
@@ -81,6 +84,7 @@ impl Default for ExpressionRules {
 
 /// Which directories hold what.
 #[derive(Debug, Clone, Default, Deserialize)]
+#[non_exhaustive]
 #[serde(deny_unknown_fields)]
 pub struct Dirs {
     /// Directories whose files hold library packages only.
@@ -96,6 +100,7 @@ pub struct Dirs {
 
 /// Rules over library directories.
 #[derive(Debug, Clone, Deserialize)]
+#[non_exhaustive]
 #[serde(deny_unknown_fields)]
 pub struct LibraryRules {
     /// `metadata def` allowed in a library directory.
@@ -121,6 +126,7 @@ impl Default for LibraryRules {
 
 /// Rules over content directories.
 #[derive(Debug, Clone, Deserialize)]
+#[non_exhaustive]
 #[serde(deny_unknown_fields)]
 pub struct ContentRules {
     /// Usage kind words content may hold. `""` stands for an inferred usage.
@@ -176,6 +182,7 @@ impl Default for ContentRules {
 
 /// Rules over connections in content.
 #[derive(Debug, Clone, Deserialize)]
+#[non_exhaustive]
 #[serde(deny_unknown_fields)]
 pub struct ConnectionRules {
     /// A `connect a to b` without a connection definition is allowed.
@@ -197,6 +204,7 @@ impl Default for ConnectionRules {
 
 /// Which references the resolver checks.
 #[derive(Debug, Clone, Default, Deserialize)]
+#[non_exhaustive]
 #[serde(deny_unknown_fields)]
 pub struct NameRules {
     /// A redefinition `:>>` or a subsetting `:>` must name a feature in
@@ -208,6 +216,7 @@ pub struct NameRules {
 
 /// How faults are reported.
 #[derive(Debug, Clone, Default, Deserialize)]
+#[non_exhaustive]
 #[serde(deny_unknown_fields)]
 pub struct ReportRules {
     /// `never`: full triage, the parser recovers at the next member and
@@ -230,6 +239,7 @@ pub enum Stop {
 
 /// Name forms. `any` accepts every name.
 #[derive(Debug, Clone, Default, Deserialize)]
+#[non_exhaustive]
 #[serde(deny_unknown_fields)]
 pub struct NamingRules {
     /// Form of a definition name: `UpperCamel`, `lowerCamel` or `any`.
@@ -246,6 +256,7 @@ pub struct NamingRules {
 /// Every content usage typed by `every`, or a specialization of it, is the
 /// first target of a `by` statement somewhere in content.
 #[derive(Debug, Clone, Deserialize)]
+#[non_exhaustive]
 #[serde(deny_unknown_fields)]
 pub struct Coverage {
     /// Qualified name of the definition.
@@ -256,6 +267,7 @@ pub struct Coverage {
 
 /// An approved edge: a connection definition and the definitions its ends may have.
 #[derive(Debug, Clone, Deserialize)]
+#[non_exhaustive]
 #[serde(deny_unknown_fields)]
 pub struct ApprovedConnection {
     /// Qualified name of the connection definition.
@@ -277,15 +289,41 @@ fn star() -> String {
 }
 
 impl Policy {
-    /// Read and parse a policy file.
-    pub fn load(path: &std::path::Path) -> Result<Policy, String> {
-        let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        Policy::parse(&text).map_err(|e| format!("{}: {e}", path.display()))
+    /// Read and parse a policy file. A file that does not read or does not
+    /// parse is a `Code::Config` diagnostic, with the text of the operating
+    /// system or of the TOML parser as a note.
+    ///
+    /// # Errors
+    ///
+    /// The file does not read, or its text is not a policy.
+    pub fn load(path: &std::path::Path) -> Result<Policy, Box<Diagnostic>> {
+        let fault = |e: String| {
+            Box::new(
+                Diagnostic::file(
+                    Code::Config,
+                    "",
+                    format!("policy \"{}\" does not load", path.display()),
+                )
+                .note_verbatim(e),
+            )
+        };
+        let text = std::fs::read_to_string(path).map_err(|e| fault(e.to_string()))?;
+        toml::from_str(&text).map_err(|e| fault(e.to_string()))
     }
 
-    /// Parse policy text.
-    pub fn parse(text: &str) -> Result<Policy, String> {
-        toml::from_str(text).map_err(|e| e.to_string())
+    /// Parse policy text. Text that is not a policy is a `Code::Config`
+    /// diagnostic, with the text of the TOML parser as a note.
+    ///
+    /// # Errors
+    ///
+    /// The text is not a policy: a TOML fault, or a key no table has.
+    pub fn parse(text: &str) -> Result<Policy, Box<Diagnostic>> {
+        toml::from_str(text).map_err(|e| {
+            Box::new(
+                Diagnostic::file(Code::Config, "", "the policy text does not parse")
+                    .note_verbatim(e.to_string()),
+            )
+        })
     }
 
     /// The approved connection whose definition is `def`, by qualified name.
