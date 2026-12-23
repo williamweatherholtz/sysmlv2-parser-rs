@@ -4,6 +4,10 @@ Every notable change to scanml is recorded here. The form is [Keep a Changelog 1
 
 ## [Unreleased]
 
+## [0.6.2] - 2026-12-23
+
+- Release engineering. The release builds Linux and Windows only. The macOS runner stayed queued past the job limit on 0.6.0 and 0.6.1, and each release run then reported a failure. macOS users build from source, the README gives the command.
+
 ## [0.6.1] - 2026-12-23
 
 - Release engineering. The release steps are a Rust crate, `xtask`: `cargo xtask version <tag>` refuses a tag that disagrees with `Cargo.toml`, `cargo xtask package <tag> <target>` builds, packs and writes a `.sha256` beside the archive, `cargo xtask notes <tag>` prints the changelog section. The workflows run shell commands and these steps only. No JavaScript action runs, so no Node.js runtime sits in the chain. The build provenance attestation is gone with the action that wrote it. The checksum pin in a consumer workflow is the proof of what a release holds.

@@ -20,17 +20,7 @@ sha256sum --check --ignore-missing SHA256SUMS
 tar xzf "$name.tar.gz" && sudo install "$name/scanml" /usr/local/bin/scanml
 ```
 
-macOS, Apple silicon:
-
-```sh
-repo=williamweatherholtz/sysmlv2-parser-rs
-tag=$(curl -fsSL "https://api.github.com/repos/$repo/releases/latest" | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p')
-name="scanml-$tag-aarch64-apple-darwin"
-curl -fsSLO "https://github.com/$repo/releases/download/$tag/$name.tar.gz"
-curl -fsSLO "https://github.com/$repo/releases/download/$tag/SHA256SUMS"
-shasum -a 256 --check --ignore-missing SHA256SUMS
-tar xzf "$name.tar.gz" && sudo install "$name/scanml" /usr/local/bin/scanml
-```
+macOS: build from source with `cargo install --git https://github.com/williamweatherholtz/sysmlv2-parser-rs --locked scanml`. The release carries no macOS binary.
 
 Windows, PowerShell:
 
@@ -448,7 +438,7 @@ CI runs the lint, the tests on Linux and Windows, and the Verus proof.
 
 ## Release
 
-Bump `version` in `Cargo.toml`, add a `## [x.y.z]` section to `CHANGELOG.md`, commit, push a tag `vx.y.z`. The release workflow runs every check, refuses a tag that disagrees with the crate version, builds Linux, Windows and macOS binaries, and publishes them with `SHA256SUMS` and the changelog section as notes. A macOS runner that never starts does not hold the release.
+Bump `version` in `Cargo.toml`, add a `## [x.y.z]` section to `CHANGELOG.md`, commit, push a tag `vx.y.z`. The release workflow runs every check, refuses a tag that disagrees with the crate version, builds Linux and Windows binaries, and publishes them with `SHA256SUMS` and the changelog section as notes.
 
 The release steps are Rust, in `xtask/src/main.rs`: `cargo xtask version <tag>`, `cargo xtask package <tag> <target>`, `cargo xtask notes <tag>`. Each step stops at the first fault and names the value it saw. The workflows hold shell commands and these steps only. No JavaScript action runs, so no Node.js runtime sits in the chain.
 
