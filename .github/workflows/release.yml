@@ -85,16 +85,19 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
       - run: rustup toolchain install
       - run: rustup target add ${{ matrix.target }}
-      - name: Build, package, checksum
-        run: cargo xtask package "$GITHUB_REF_NAME" "${{ matrix.target }}"
-      - name: Upload to the draft
-        run: gh release upload "$GITHUB_REF_NAME" scanml-*.tar.gz scanml-*.zip scanml-*.sha256 --clobber 2>/dev/null || gh release upload "$GITHUB_REF_NAME" scanml-* --clobber
+      # xtask prints one line, `<sha256>  <archive>`. The archive and its .sha256 go to the draft.
+      - name: Build, package, checksum, upload to the draft
+        run: |
+          archive=$(cargo xtask package "$GITHUB_REF_NAME" "${{ matrix.target }}" | tail -n 1 | awk '{ print $2 }')
+          test -f "$archive" -a -f "$archive.sha256" || { echo "no archive from xtask package" >&2; exit 1; }
+          gh release upload "$GITHUB_REF_NAME" "$archive" "$archive.sha256" --clobber
         env:
           GH_TOKEN: ${{ github.token }}
 
   publish:
     needs: build
-    if: ${{ !cancelled() && needs.draft.result == 'success' }}
+    # Runs after a macOS failure too. The Linux and Windows archives must be on the draft, or it stays a draft.
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -102,6 +105,9 @@ jobs:
       - name: SHA256SUMS over every archive, then publish
         run: |
           gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --dir dist --pattern 'scanml-*.tar.gz' --pattern 'scanml-*.zip'
+          for need in "scanml-$GITHUB_REF_NAME-x86_64-unknown-linux-gnu.tar.gz" "scanml-$GITHUB_REF_NAME-x86_64-pc-windows-msvc.zip"; do
+            test -f "dist/$need" || { echo "the draft lacks $need, release stays a draft" >&2; exit 1; }
+          done
           (cd dist && sha256sum * > SHA256SUMS && cat SHA256SUMS)
           gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" dist/SHA256SUMS --clobber
           gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false --latest
