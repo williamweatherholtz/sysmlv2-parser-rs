@@ -87,7 +87,9 @@ impl Explanation {
             | Code::UnresolvedName
             | Code::UnresolvedImport
             | Code::RootShadowsStandard
-            | Code::NotAccessible => Stage::Resolve,
+            | Code::NotAccessible
+            | Code::AmbiguousName
+            | Code::DuplicateName => Stage::Resolve,
             Code::Policy(Rule::AppendOnly) => Stage::AppendOnly,
             Code::Policy(_) => Stage::Gate,
             Code::Io => Stage::Io,
@@ -161,7 +163,7 @@ const fn policy(r: Rule) -> Code {
 
 /// The entries. Each `failing` text was run through the release binary
 /// before it was written down, and the test suite runs it again.
-static ENTRIES: [Explanation; 39] = [
+static ENTRIES: [Explanation; 41] = [
     Explanation {
         code: Code::UnclosedNote,
         title: "a multiline note never closes",
@@ -320,6 +322,22 @@ static ENTRIES: [Explanation; 39] = [
         why: "a feature named with `::` through a usage must be accessible from the context, as the pilot implementation's `FeatureUtil.canAccess` rule gives it. The crossed type is the context, a scope that encloses it, a base of one of those, or the type of an enclosing invocation. A feature of another usage is reached by a feature chain with `.`, which names the feature of that usage and not of its type. An enumeration value, a variant and a nested definition are named with `::` by design.",
         failing: "package P { part a { attribute m; } part b { attribute k = a::m; } }",
         fixed: "package P { part a { attribute m; } part b { attribute k = a.m; } }",
+        policy: None,
+    },
+    Explanation {
+        code: Code::AmbiguousName,
+        title: "a name that two imports bring from two elements",
+        why: "two wildcard imports of one scope can each bring a member of the same name. KerML scopes a name to its namespace, so both are legal, and the pilot resolves the name to the first import and says nothing: swap the two imports and the name means the other element, probe amb3 of 2026-12-22. The official examples rely on the first import, so the fault is off by default and `[names] one_import_target = true` turns it on. A reference that depends on import order is a wrong fact waiting for an edit. The fault names both elements. Qualify the name, or import the one element by name.",
+        failing: "package A { part def B; } package C { part def B; } package P { private import A::*; private import C::*; part r : B; }",
+        fixed: "package A { part def B; } package C { part def B; } package P { private import A::*; private import C::*; part r : A::B; }",
+        policy: None,
+    },
+    Explanation {
+        code: Code::DuplicateName,
+        title: "a name declared twice in one namespace",
+        why: "a namespace holds one member per name, and a reference to the name reaches one of the two by the order of declaration. The pilot warns, `Duplicate of other owned member name`. A member without a type does not count: `r = f();` after `return r : R;` is a shorthand for the earlier feature, not a second one. The fault sits at the second declaration and notes the first.",
+        failing: "package P { part def B; part a : B; part a : B; }",
+        fixed: "package P { part def B; part a : B; part b : B; }",
         policy: None,
     },
     Explanation {

@@ -193,6 +193,9 @@ pub struct Resolver<'m> {
     inherited_active: RefCell<HashMap<usize, usize>>,
     /// Memo of the scopes an import target names, by scope and target.
     targets_memo: RefCell<TargetsMemo>,
+    /// A plain name that two imports of a scope bring from two elements,
+    /// by scope and name: the first hit, which wins, and the second.
+    ambiguous: RefCell<HashMap<(usize, String), (usize, usize)>>,
     /// The count of memoized frames open, and the depth of the shallowest
     /// open frame a cut under the current one reached. A frame whose low
     /// mark is not below it is the root of its cycle: its result is
@@ -223,6 +226,7 @@ impl<'m> Resolver<'m> {
             inherited_scratch: RefCell::new(HashMap::new()),
             inherited_active: RefCell::new(HashMap::new()),
             targets_memo: RefCell::new(HashMap::new()),
+            ambiguous: RefCell::new(HashMap::new()),
             depth: Cell::new(0),
             low: Cell::new(usize::MAX),
         };
@@ -1246,71 +1250,106 @@ impl<'m> Resolver<'m> {
     /// importing scope sits inside the target.
     fn lookup_imports(&self, id: usize, name: &str, access: Access) -> Option<usize> {
         let scope = self.scopes.get(id)?;
+        let mut first: Option<usize> = None;
         for imp in &scope.imports {
-            if access != Access::Inside && !imp.public {
+            let Some(hit) = self.import_hit(id, imp, name, access) else {
                 continue;
+            };
+            match first {
+                None => first = Some(hit),
+                Some(f) if f != hit => {
+                    self.ambiguous
+                        .borrow_mut()
+                        .entry((id, name.to_string()))
+                        .or_insert((f, hit));
+                    break;
+                }
+                Some(_) => {}
             }
-            if let Some(alias) = imp.scope.strip_prefix("alias:") {
-                if alias == name {
+        }
+        first
+    }
+
+    /// The member one import of a scope brings under a name, if any.
+    fn import_hit(&self, id: usize, imp: &Import, name: &str, access: Access) -> Option<usize> {
+        if access != Access::Inside && !imp.public {
+            return None;
+        }
+        if let Some(alias) = imp.scope.strip_prefix("alias:") {
+            if alias == name {
+                if let Some(h) = self.lookup_from(id, &imp.target, 1) {
+                    return Some(h);
+                }
+            }
+            return None;
+        }
+        match imp.scope.as_str() {
+            "" => {
+                // A miss here is not the end: `import Real;` before
+                // `import ScalarValues::*;` still finds `Real`.
+                if imp.target.last().map(String::as_str) == Some(name) {
                     if let Some(h) = self.lookup_from(id, &imp.target, 1) {
                         return Some(h);
                     }
                 }
-                continue;
+                // `import SI::volt;` brings `V`, its short name.
+                if let Some(t) = self.lookup_from(id, &imp.target, 1) {
+                    let by_short = self
+                        .scopes
+                        .get(t)
+                        .and_then(|ts| ts.parent)
+                        .and_then(|p| self.scopes.get(p))
+                        .is_some_and(|ps| ps.members.get(name) == Some(&t));
+                    if by_short {
+                        return Some(t);
+                    }
+                }
             }
-            match imp.scope.as_str() {
-                "" => {
-                    // A miss here is not the end: `import Real;` before
-                    // `import ScalarValues::*;` still finds `Real`.
+            "*" => {
+                for t in self.import_targets(id, &imp.target) {
+                    let through = if imp.all || self.encloses(t, Some(id)) {
+                        Access::Inside
+                    } else {
+                        Access::Outside
+                    };
+                    if let Some(m) = self.lookup_member(t, name, through) {
+                        return Some(m);
+                    }
+                }
+            }
+            "**" => {
+                for t in self.import_targets(id, &imp.target) {
+                    // KerML 7.2.5.4: `import P::**` imports `P` itself,
+                    // then its members at every depth.
                     if imp.target.last().map(String::as_str) == Some(name) {
-                        if let Some(h) = self.lookup_from(id, &imp.target, 1) {
-                            return Some(h);
-                        }
+                        return Some(t);
                     }
-                    // `import SI::volt;` brings `V`, its short name.
-                    if let Some(t) = self.lookup_from(id, &imp.target, 1) {
-                        let by_short = self
-                            .scopes
-                            .get(t)
-                            .and_then(|ts| ts.parent)
-                            .and_then(|p| self.scopes.get(p))
-                            .is_some_and(|ps| ps.members.get(name) == Some(&t));
-                        if by_short {
-                            return Some(t);
-                        }
+                    let through = if imp.all || self.encloses(t, Some(id)) {
+                        Access::Inside
+                    } else {
+                        Access::Outside
+                    };
+                    if let Some(m) = self.find_recursive(t, name, through, 0) {
+                        return Some(m);
                     }
                 }
-                "*" => {
-                    for t in self.import_targets(id, &imp.target) {
-                        let through = if imp.all || self.encloses(t, Some(id)) {
-                            Access::Inside
-                        } else {
-                            Access::Outside
-                        };
-                        if let Some(m) = self.lookup_member(t, name, through) {
-                            return Some(m);
-                        }
-                    }
-                }
-                "**" => {
-                    for t in self.import_targets(id, &imp.target) {
-                        // KerML 7.2.5.4: `import P::**` imports `P` itself,
-                        // then its members at every depth.
-                        if imp.target.last().map(String::as_str) == Some(name) {
-                            return Some(t);
-                        }
-                        let through = if imp.all || self.encloses(t, Some(id)) {
-                            Access::Inside
-                        } else {
-                            Access::Outside
-                        };
-                        if let Some(m) = self.find_recursive(t, name, through, 0) {
-                            return Some(m);
-                        }
-                    }
-                }
-                _ => {}
             }
+            _ => {}
+        }
+        None
+    }
+
+    /// The two elements a plain name reaches through two imports of the
+    /// scope that answers it, when the name is ambiguous there. The walk
+    /// is the lookup's: the first scope up the chain that holds the name.
+    pub fn ambiguity(&self, from: Option<usize>, name: &QName) -> Option<(usize, usize)> {
+        let first = name.parts.first()?;
+        let mut s = from;
+        while let Some(id) = s {
+            if self.lookup_member(id, first, Access::Inside).is_some() {
+                return self.ambiguous.borrow().get(&(id, first.clone())).copied();
+            }
+            s = self.scopes.get(id).and_then(|x| x.parent);
         }
         None
     }
@@ -1840,6 +1879,12 @@ pub fn check_names_with(
             }
         }
     }
+    for m in reported {
+        for r in &m.roots {
+            duplicate_names(&m.path, r, &mut out);
+        }
+    }
+    let mut ambig: Vec<Diagnostic> = Vec::new();
     visit(&ix, reported, &mut |m, el, scope, own| {
         // Inside an element the parser could not finish, every reference
         // is a follow-on of the syntax fault.
@@ -1955,6 +2000,38 @@ pub fn check_names_with(
                     walk,
                 });
             }
+            if ok
+                && matches!(
+                    r.role,
+                    RefRole::Typing | RefRole::Specialization | RefRole::Target
+                )
+            {
+                let start = if matches!(r.role, RefRole::Target) {
+                    walk
+                } else {
+                    from
+                };
+                if let Some((a, b)) = ix.ambiguity(start, &r.name) {
+                    let first = r.name.parts.first().cloned().unwrap_or_default();
+                    let mut d = Diagnostic::at(
+                        Code::AmbiguousName,
+                        m.path.clone(),
+                        r.name.span,
+                        format!(
+                            "\"{}\" names two elements through imports, \"{}\" and \"{}\"",
+                            first,
+                            ix.path_of(a),
+                            ix.path_of(b)
+                        ),
+                    );
+                    for id in [a, b] {
+                        if let Some((p, sp)) = ix.declared_at(id) {
+                            d = d.note(p, sp, "declared here");
+                        }
+                    }
+                    ambig.push(d);
+                }
+            }
         }
         // A bare variant must name a usage in scope.
         if redefinitions && is_bare_variant(el) {
@@ -2001,7 +2078,55 @@ pub fn check_names_with(
         .filter(|m| !follow_on(&ix, m, &broken))
         .collect();
     out.extend(explain(&ix, &kept));
+    out.extend(ambig);
     out
+}
+
+/// Two declared members of one namespace with one name or short name. A
+/// member without a type is a shorthand for an earlier one, `r = f();`
+/// after `return r : R;`, and does not count. The pilot warns, this is a
+/// fault. The root of a file is not a namespace here: two roots of one
+/// name across files are the policy rule `RootNames`.
+fn duplicate_names(path: &str, owner: &Element, out: &mut Vec<Diagnostic>) {
+    let mut seen: HashMap<&str, &Element> = HashMap::new();
+    let owner_name = owner
+        .name
+        .clone()
+        .or_else(|| owner.short_name.clone())
+        .unwrap_or_default();
+    for el in &owner.members {
+        let declared = matches!(
+            el.kind,
+            Kind::Definition(_) | Kind::Package | Kind::LibraryPackage
+        ) || (matches!(el.kind, Kind::Usage(_))
+            && el.refs.iter().any(|r| r.role == RefRole::Typing));
+        if declared && !owner_name.is_empty() {
+            for n in el.name.iter().chain(el.short_name.iter()) {
+                match seen.get(n.as_str()) {
+                    Some(first) if !std::ptr::eq(*first, el) => {
+                        out.push(
+                            Diagnostic::at(
+                                Code::DuplicateName,
+                                path.to_string(),
+                                el.name_span.unwrap_or(el.span),
+                                format!("\"{n}\" is declared twice in \"{owner_name}\""),
+                            )
+                            .note(
+                                path.to_string(),
+                                first.name_span.unwrap_or(first.span),
+                                "first declared here",
+                            ),
+                        );
+                    }
+                    Some(_) => {}
+                    None => {
+                        seen.insert(n.as_str(), el);
+                    }
+                }
+            }
+        }
+        duplicate_names(path, el, out);
+    }
 }
 
 /// Whether a miss depends on a poisoned node, so an earlier fault is its

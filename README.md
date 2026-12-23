@@ -178,6 +178,7 @@ What content may put in a value, a constraint, a guard or a bound.
 | Key | Default | Meaning |
 |---|---|---|
 | `redefinitions` | `false` | A redefinition `:>>` or a subsetting `:>` must name a feature in scope, or a feature inherited by the owner of the redefining element. |
+| `one_import_target` | `false` | A plain name reached through the imports of a scope comes from one element. Two wildcard imports that bring the name from two elements are fault `N007`, with a note at each declaration. Off, the first import wins, as in the pilot. The official examples rely on that in three places, listed in `tests/corpus.rs` as `AMBIGUOUS_IN_CORPUS`. Proof: `the_gate_reports_an_ambiguous_import_by_policy`. |
 
 A redefinition under an element whose own typing or specialization failed is not reported: that fault is the root cause, and one fault is enough. `scanml resolve` checks redefinitions by default, `--no-redefinitions` turns it off. Proof: `a_redefinition_of_a_misspelt_feature_is_refused_when_checked`, `a_redefinition_of_an_inherited_feature_passes`, `a_redefinition_under_an_unresolved_type_is_not_reported_twice`, `a_subsetting_of_a_library_feature_that_does_not_exist_is_refused`, `the_gate_checks_redefinitions_by_policy`. The release corpus resolves with the check on, except seven KerML sites listed in `tests/corpus.rs` as `KNOWN_GAPS`: a `featured by` crossing, a diamond of specializations, a conditional `baseType`, and a subsetting through a `references` end. A new miss or a stale entry fails the test.
 
@@ -288,7 +289,7 @@ Every fault is one `Diagnostic`: a stable code, a place, a message for people, n
 |---|---|---|
 | `L001` to `L005` | Lexer: an unclosed note, comment, string or quoted name, an unexpected character. | `L003 unclosed string` |
 | `S001` to `S009` | Syntax: an expected token, an unexpected token, a keyword as a name, an import without a visibility word, a metadata body that holds more than redefinitions, a `succession` without `first`, an unclosed block, an expression fault, nesting past the bound. | `S001 expected ";" or "{" after "A", found "part"` |
-| `N001` to `N006` | Names: an unknown namespace, a missing member, an unresolved name, an import that names nothing, a root package that shadows the standard library, a feature reached with `::` that the context cannot access. A member that a visibility word hides is `has no visible member`, with a note at the declaration, `declared private here`. | `N002 "ISQ" has no member "informationEntropy"` |
+| `N001` to `N008` | Names: an unknown namespace, a missing member, an unresolved name, an import that names nothing, a root package that shadows the standard library, a feature reached with `::` that the context cannot access, a name that two imports bring from two elements, a name declared twice in one namespace. A member that a visibility word hides is `has no visible member`, with a note at the declaration, `declared private here`. | `N002 "ISQ" has no member "informationEntropy"` |
 | `R001` to `R017` | Policy: one code per rule, in the order of the tables above. | `R003 part "p" carries no type` |
 | `X001`, `X002` | Environment: a file that does not read, a policy that does not parse. | |
 

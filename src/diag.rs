@@ -160,6 +160,11 @@ pub enum Code {
     /// A feature reached with `::` through a usage. Only an enumeration
     /// value may be named that way. Any other nested feature takes `.`.
     NotAccessible,
+    /// A plain name that two imports of one scope bring from two elements.
+    /// The pilot takes the first import and says nothing.
+    AmbiguousName,
+    /// Two declared members of one namespace with one name or short name.
+    DuplicateName,
     /// A policy rule fault.
     Policy(Rule),
     /// A file, git or standard library read failed.
@@ -193,6 +198,8 @@ impl Code {
             Code::UnresolvedImport => "N004",
             Code::RootShadowsStandard => "N005",
             Code::NotAccessible => "N006",
+            Code::AmbiguousName => "N007",
+            Code::DuplicateName => "N008",
             Code::Policy(r) => r.id(),
             Code::Io => "X001",
             Code::Config => "X002",
@@ -510,6 +517,8 @@ mod tests {
             Code::UnresolvedImport,
             Code::RootShadowsStandard,
             Code::NotAccessible,
+            Code::AmbiguousName,
+            Code::DuplicateName,
             Code::Policy(Rule::Homes),
             Code::Policy(Rule::AppendOnly),
             Code::Io,

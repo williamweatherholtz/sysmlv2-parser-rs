@@ -567,12 +567,17 @@ pub fn run(
         Ok(lib) => models.extend(lib),
         Err(e) => return vec![*e],
     }
-    faults.extend(resolve::check_names_with(
+    let named = resolve::check_names_with(
         &models,
         n,
         policy.expressions.names,
         policy.names.redefinitions,
-    ));
+    );
+    faults.extend(
+        named
+            .into_iter()
+            .filter(|d| policy.names.one_import_target || d.code != Code::AmbiguousName),
+    );
     if first && !faults.is_empty() {
         faults.truncate(1);
         return faults;

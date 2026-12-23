@@ -653,6 +653,21 @@ fn the_gate_checks_redefinitions_by_policy() {
 }
 
 #[test]
+fn the_gate_reports_an_ambiguous_import_by_policy() {
+    let lib = "library package K { part def B; } library package L { part def B; }";
+    let model = "package M { private import K::*; private import L::*; part r : B; }";
+    let off = run_policy(
+        TRIAGE_POLICY,
+        &[("library/k.sysml", lib), ("model/m.sysml", model)],
+    );
+    assert!(off.is_empty(), "{off:?}");
+    let on = format!("{TRIAGE_POLICY}\n[names]\none_import_target = true\n");
+    let on = run_policy(&on, &[("library/k.sysml", lib), ("model/m.sysml", model)]);
+    assert_eq!(on.len(), 1, "{on:?}");
+    assert_eq!(on[0].code, Code::AmbiguousName);
+}
+
+#[test]
 fn every_code_id_is_stable() {
     let ids: Vec<(Code, &str)> = vec![
         (Code::UnclosedComment, "L002"),
@@ -661,6 +676,8 @@ fn every_code_id_is_stable() {
         (Code::UnknownNamespace, "N001"),
         (Code::NoSuchMember, "N002"),
         (Code::UnresolvedName, "N003"),
+        (Code::AmbiguousName, "N007"),
+        (Code::DuplicateName, "N008"),
         (Code::UnresolvedImport, "N004"),
         (Code::RootShadowsStandard, "N005"),
         (Code::Policy(Rule::Homes), "R001"),
@@ -1074,4 +1091,63 @@ fn a_private_member_is_visible_inside_its_namespace_and_a_protected_one_to_what_
     package R { public import all P::*; part s : Secret; part t : Prot; }";
     let out = resolve(&[("v.sysml", text)]);
     assert!(out.is_empty(), "{out:?}");
+}
+
+fn codes(out: &[Diagnostic]) -> Vec<String> {
+    out.iter().map(|d| d.code.id().to_string()).collect()
+}
+
+#[test]
+fn a_name_that_two_imports_bring_from_two_elements_is_a_fault_in_either_order() {
+    // The pilot resolves it to the first import and says nothing, probe
+    // amb3 and amb4 of 2026-12-22. Swap the imports and the name means
+    // the other element.
+    for (first, second) in [("A", "C"), ("C", "A")] {
+        let text = format!(
+            "package A {{ part def B; }} package C {{ part def B; }} package P {{ private import {first}::*; private import {second}::*; part r : B; }}"
+        );
+        let out = resolve(&[("m.sysml", &text)]);
+        assert_eq!(codes(&out), ["N007"], "{out:?}");
+        assert_eq!(
+            out[0].message,
+            format!("\"B\" names two elements through imports, \"{first}::B\" and \"{second}::B\"")
+        );
+        assert_eq!(out[0].notes.len(), 2, "{out:?}");
+    }
+}
+
+#[test]
+fn a_name_that_two_imports_bring_from_one_element_is_not_ambiguous() {
+    let text = "package A { part def B; } package P { private import A::*; private import A::B; part r : B; }";
+    let out = resolve(&[("m.sysml", text)]);
+    assert_eq!(codes(&out), Vec::<String>::new(), "{out:?}");
+}
+
+#[test]
+fn a_qualified_name_or_an_owned_member_escapes_the_ambiguity() {
+    let text = "package A { part def B; } package C { part def B; } package P { private import A::*; private import C::*; part r : A::B; } package Q { private import A::*; private import C::*; part def B; part r : B; }";
+    let out = resolve(&[("m.sysml", text)]);
+    assert_eq!(codes(&out), Vec::<String>::new(), "{out:?}");
+}
+
+#[test]
+fn a_name_declared_twice_in_one_namespace_is_a_fault_at_the_second() {
+    // The pilot warns, `Duplicate of other owned member name`, probe id2
+    // of 2026-12-21. A short name counts as a name.
+    let text =
+        "package P { part def B; part a : B; part a : B; part <k1> c : B; part <k1> d : B; }";
+    let out = resolve(&[("m.sysml", text)]);
+    assert_eq!(codes(&out), ["N008", "N008"], "{out:?}");
+    assert_eq!(out[0].message, "\"a\" is declared twice in \"P\"");
+    assert_eq!(out[1].message, "\"k1\" is declared twice in \"P\"");
+    assert_eq!(out[0].notes[0].text, "first declared here");
+}
+
+#[test]
+fn a_shorthand_without_a_type_is_not_a_second_declaration() {
+    // `r = f();` after `return r : R;` and `action a;` after `action a : A;`
+    // name the earlier feature. Same name in two namespaces is legal.
+    let text = "package P { attribute def R; calc def F { return r : R; r = 1; } part def D { action a; } part def E { action a; } }";
+    let out = resolve(&[("m.sysml", text)]);
+    assert_eq!(codes(&out), Vec::<String>::new(), "{out:?}");
 }

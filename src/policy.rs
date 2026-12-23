@@ -261,6 +261,13 @@ pub struct NameRules {
     /// under an element whose own typing failed is never reported twice.
     #[serde(default)]
     pub redefinitions: bool,
+    /// A plain name reached through the imports of a scope comes from one
+    /// element. Off by default: KerML scopes a name to its namespace, the
+    /// pilot takes the first import and says nothing, and the official
+    /// examples rely on that. On, a name two imports bring from two
+    /// elements is fault `N007`.
+    #[serde(default)]
+    pub one_import_target: bool,
 }
 
 /// How faults are reported.

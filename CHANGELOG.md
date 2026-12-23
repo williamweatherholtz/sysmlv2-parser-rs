@@ -4,6 +4,11 @@ Every notable change to scanml is recorded here. The form is [Keep a Changelog 1
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-22
+
+- `[names] one_import_target`, code `N007`: a plain name that two wildcard imports of one scope bring from two elements is a fault at the reference, with a note at each declaration. Off by default: the official examples rely on the first import in three places, `tests/corpus.rs` lists them. `scanml resolve` always reports it. The pilot resolves it to the first import and says nothing, and the swap of the two imports makes the name mean the other element, probes `amb3` and `amb4` of 2026-12-22. A qualified name, an owned member of the same name, or two imports of one element pass.
+- `N008`: a name or short name declared twice among the typed members of one namespace is a fault at the second declaration, with a note at the first. The pilot warns, `Duplicate of other owned member name`, probe `id2` of 2026-12-21. A member without a type is a shorthand for an earlier one and does not count.
+
 ## [0.5.0] - 2026-12-19
 
 - `[expressions] quantity_kinds`, code `R017`: a value carries the quantity kind of its type, and both sides of `+`, `-` and a comparison carry one kind, read from the library's unit and `mRef` types. The pilot passes `attribute m : MassValue = 5[s]` and `5[kg] + 2[s]`, probe `u1.sysml` on 2026-12-19. `*` and `/` pass as unknown. Rationale: `docs/rationale/scanml.md`, branch W4.
@@ -129,6 +134,7 @@ First release.
 - `scanml parse`, `scanml check [--staged]`, `scanml version`.
 
 [Unreleased]: https://github.com/williamweatherholtz/sysmlv2-parser-rs/compare/v0.5.0...HEAD
+[0.6.0]: https://github.com/williamweatherholtz/sysmlv2-parser-rs/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/williamweatherholtz/sysmlv2-parser-rs/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/williamweatherholtz/sysmlv2-parser-rs/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/williamweatherholtz/sysmlv2-parser-rs/compare/v0.2.0...v0.3.0

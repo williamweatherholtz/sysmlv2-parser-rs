@@ -145,13 +145,37 @@ fn every_reference_of_the_release_corpus_resolves() {
     units.push(vec![dir.join("sysml/src/validation")]);
     assert!(units.len() > 20, "the corpus layout changed");
     let mut failures = Vec::new();
+    let mut ambiguous: Vec<String> = Vec::new();
     for unit in &units {
         let mut models = library.clone();
         models.extend(models_under(&dir, unit));
         for u in scanml::resolve::check_with_redefinitions(&models, models.len()) {
-            failures.push(u.to_string());
+            if u.code == scanml::Code::AmbiguousName {
+                ambiguous.push(u.to_string());
+            } else {
+                failures.push(u.to_string());
+            }
         }
     }
+    // The official examples reach a name through two imports from two
+    // elements in three places, and rely on the first import. The set is
+    // exact, so `[names] one_import_target` stays a policy choice and not
+    // a reference rule.
+    const AMBIGUOUS_IN_CORPUS: &[&str] = &[
+        "kerml/src/examples/Simple Tests/Imports.kerml:35:14",
+        "kerml/src/examples/Simple Tests/Imports.kerml:44:14",
+        "sysml/src/validation/13-Model Containment/13a-Model Containment.sysml:21:28",
+    ];
+    let mut places: Vec<String> = ambiguous
+        .iter()
+        .map(|a| a.split(": [N007]").next().unwrap_or(a).to_string())
+        .collect();
+    places.sort();
+    places.dedup();
+    assert_eq!(
+        places, AMBIGUOUS_IN_CORPUS,
+        "ambiguous imports in the corpus changed"
+    );
     // Redefinition and subsetting targets the resolver does not reach yet.
     // The set is exact: a new miss fails, and a stale entry fails too.
     const KNOWN_GAPS: &[&str] = &[

@@ -41,6 +41,8 @@ fn every_code() -> Vec<Code> {
         Code::UnresolvedImport,
         Code::RootShadowsStandard,
         Code::NotAccessible,
+        Code::AmbiguousName,
+        Code::DuplicateName,
         Code::Policy(Rule::Homes),
         Code::Policy(Rule::RootNames),
         Code::Policy(Rule::Typed),
