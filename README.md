@@ -46,7 +46,7 @@ if ($want -ne $have) { throw "SHA256 of $name.zip does not match SHA256SUMS" }
 Expand-Archive "$name.zip" -DestinationPath .
 ```
 
-Every release carries a build provenance attestation. `gh attestation verify <archive> --repo williamweatherholtz/sysmlv2-parser-rs` checks it.
+Each archive also has a `.sha256` file beside it on the releases page, written by the build that made the archive.
 
 Or build from source with a stable Rust toolchain:
 
@@ -448,7 +448,9 @@ CI runs the lint, the tests on Linux and Windows, and the Verus proof.
 
 ## Release
 
-Bump `version` in `Cargo.toml`, add a `## x.y.z` section to `CHANGELOG.md`, commit, push a tag `vx.y.z`. The release workflow runs every check, refuses a tag that disagrees with the crate version, builds Linux, Windows and macOS binaries, and publishes them with `SHA256SUMS` and the changelog section as notes. A macOS runner that never starts does not hold the release.
+Bump `version` in `Cargo.toml`, add a `## [x.y.z]` section to `CHANGELOG.md`, commit, push a tag `vx.y.z`. The release workflow runs every check, refuses a tag that disagrees with the crate version, builds Linux, Windows and macOS binaries, and publishes them with `SHA256SUMS` and the changelog section as notes. A macOS runner that never starts does not hold the release.
+
+The release steps are Rust, in `xtask/src/main.rs`: `cargo xtask version <tag>`, `cargo xtask package <tag> <target>`, `cargo xtask notes <tag>`. Each step stops at the first fault and names the value it saw. The workflows hold shell commands and these steps only. No JavaScript action runs, so no Node.js runtime sits in the chain.
 
 ## License
 

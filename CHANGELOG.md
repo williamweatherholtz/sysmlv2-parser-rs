@@ -4,6 +4,10 @@ Every notable change to scanml is recorded here. The form is [Keep a Changelog 1
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-23
+
+- Release engineering. The release steps are a Rust crate, `xtask`: `cargo xtask version <tag>` refuses a tag that disagrees with `Cargo.toml`, `cargo xtask package <tag> <target>` builds, packs and writes a `.sha256` beside the archive, `cargo xtask notes <tag>` prints the changelog section. The workflows run shell commands and these steps only. No JavaScript action runs, so no Node.js runtime sits in the chain. The build provenance attestation is gone with the action that wrote it. The checksum pin in a consumer workflow is the proof of what a release holds.
+
 ## [0.6.0] - 2026-12-22
 
 - `[names] one_import_target`, code `N007`: a plain name that two wildcard imports of one scope bring from two elements is a fault at the reference, with a note at each declaration. Off by default: the official examples rely on the first import in three places, `tests/corpus.rs` lists them. `scanml resolve` always reports it. The pilot resolves it to the first import and says nothing, and the swap of the two imports makes the name mean the other element, probes `amb3` and `amb4` of 2026-12-22. A qualified name, an owned member of the same name, or two imports of one element pass.

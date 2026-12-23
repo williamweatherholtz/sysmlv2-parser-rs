@@ -1,3 +1,5 @@
+# Every step is a shell command or `cargo xtask`. No JavaScript action runs.
+# The steps live in xtask/src/main.rs: version check, package, release notes.
 name: release
 on:
   push:
@@ -6,6 +8,10 @@ on:
 permissions:
   contents: read
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
   check:
     uses: ./.github/workflows/check.yml
@@ -13,87 +19,91 @@ jobs:
   version:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - name: The tag must match the crate version
+      - name: Clone
         run: |
-          tag="${GITHUB_REF_NAME#v}"
-          crate=$(grep -m1 '^version = ' Cargo.toml | sed 's/version = "\(.*\)"/\1/')
-          test "$tag" = "$crate" || { echo "tag v$tag but Cargo.toml says $crate"; exit 1; }
+          auth=$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 | tr -d '\n')
+          git init -q . && git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          git -c "http.$GITHUB_SERVER_URL/.extraheader=AUTHORIZATION: basic $auth" fetch -q --depth 1 origin "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - run: rustup toolchain install
+      - name: The tag must match the crate version
+        run: cargo xtask version "$GITHUB_REF_NAME"
+
+  draft:
+    needs: [check, version]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Clone
+        run: |
+          auth=$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 | tr -d '\n')
+          git init -q . && git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          git -c "http.$GITHUB_SERVER_URL/.extraheader=AUTHORIZATION: basic $auth" fetch -q --depth 1 origin "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - run: rustup toolchain install
+      - name: Draft release with the changelog section as notes
+        run: |
+          cargo xtask notes "$GITHUB_REF_NAME" > notes.md
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release edit "$GITHUB_REF_NAME" --draft --notes-file notes.md
+          else
+            gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "$GITHUB_REF_NAME" --notes-file notes.md
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
 
   build:
-    needs: [check, version]
+    needs: draft
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
-            bin: scanml
           - os: windows-latest
             target: x86_64-pc-windows-msvc
-            bin: scanml.exe
           - os: macos-latest
             target: aarch64-apple-darwin
-            bin: scanml
     runs-on: ${{ matrix.os }}
     # A macOS runner can stay queued past the job limit. The release goes out without it.
     continue-on-error: ${{ matrix.os == 'macos-latest' }}
     permissions:
-      contents: read
-      id-token: write
-      attestations: write
+      contents: write
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
-        with:
-          toolchain: stable
-          targets: ${{ matrix.target }}
-      - run: cargo build --release --locked --target ${{ matrix.target }} -p scanml
-      - name: Package
-        shell: bash
+      - name: Clone
         run: |
-          name="scanml-${GITHUB_REF_NAME}-${{ matrix.target }}"
-          mkdir "$name"
-          cp "target/${{ matrix.target }}/release/${{ matrix.bin }}" README.md LICENSE "$name/"
-          if [ "${{ matrix.os }}" = "windows-latest" ]; then
-            7z a "$name.zip" "$name" >/dev/null
-          else
-            tar czf "$name.tar.gz" "$name"
-          fi
-      - uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
-        with:
-          subject-path: |
-            scanml-*.tar.gz
-            scanml-*.zip
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: ${{ matrix.target }}
-          path: |
-            scanml-*.tar.gz
-            scanml-*.zip
+          auth=$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 | tr -d '\n')
+          git init -q . && git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          git -c "http.$GITHUB_SERVER_URL/.extraheader=AUTHORIZATION: basic $auth" fetch -q --depth 1 origin "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - run: rustup toolchain install
+      - run: rustup target add ${{ matrix.target }}
+      - name: Build, package, checksum
+        run: cargo xtask package "$GITHUB_REF_NAME" "${{ matrix.target }}"
+      - name: Upload to the draft
+        run: gh release upload "$GITHUB_REF_NAME" scanml-*.tar.gz scanml-*.zip scanml-*.sha256 --clobber 2>/dev/null || gh release upload "$GITHUB_REF_NAME" scanml-* --clobber
+        env:
+          GH_TOKEN: ${{ github.token }}
 
   publish:
     needs: build
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && needs.draft.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          path: dist
-          merge-multiple: true
-      - name: Checksums
-        run: cd dist && sha256sum * > SHA256SUMS
-      - name: Release notes from the changelog
+      - name: SHA256SUMS over every archive, then publish
         run: |
-          awk -v v="${GITHUB_REF_NAME#v}" '
-            $0 ~ ("^## \\[" v "\\]") { on=1; next }
-            /^## / && on { exit }
-            on { print }' CHANGELOG.md > notes.md
-          test -s notes.md || echo "Release ${GITHUB_REF_NAME}" > notes.md
-      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
-        with:
-          files: dist/*
-          body_path: notes.md
+          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --dir dist --pattern 'scanml-*.tar.gz' --pattern 'scanml-*.zip'
+          (cd dist && sha256sum * > SHA256SUMS && cat SHA256SUMS)
+          gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" dist/SHA256SUMS --clobber
+          gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+        env:
+          GH_TOKEN: ${{ github.token }}
